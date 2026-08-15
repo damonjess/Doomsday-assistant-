@@ -5,6 +5,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class TalentScreenAnalyzer {
 
@@ -17,89 +18,81 @@ class TalentScreenAnalyzer {
     fun analyze(bitmap: Bitmap, rawText: String): TalentAnalysis {
         val extractor = ScreenRegionExtractor(bitmap)
         val regions = extractor.getTalentTreeRegions()
+        fun regionText(name: String) = ocr(extractor.crop(regions.first { it.name == name }))
 
-        val pointsRegion = regions.find { it.name == "talent_points" }!!
-        val pointsText = ocr(extractor.crop(pointsRegion))
-        val pointsAvailable = extractTalentPoints(pointsText)
+        val pointsText = regionText("talent_points")
+        val pointsAvailable = extractTalentPoints("$pointsText\n$rawText")
+        val infantryTree = parseTree("Infantry", "$rawText\n${regionText("infantry_tree")}")
+        val generalTree = parseTree("General", "$rawText\n${regionText("general_tree")}")
+        val skillsTree = parseTree("Skills", "$rawText\n${regionText("skills_tree")}")
+        val trees = listOf(infantryTree, generalTree, skillsTree)
 
-        val infantryRegion = regions.find { it.name == "infantry_tree" }!!
-        val infantryTree = parseTree("Infantry", ocr(extractor.crop(infantryRegion)))
-
-        val generalRegion = regions.find { it.name == "general_tree" }!!
-        val generalTree = parseTree("General", ocr(extractor.crop(generalRegion)))
-
-        val skillsRegion = regions.find { it.name == "skills_tree" }!!
-        val skillsTree = parseTree("Skills", ocr(extractor.crop(skillsRegion)))
-
-        val recommendations = generateTalentRecommendations(pointsAvailable, listOf(infantryTree, generalTree, skillsTree))
-
-        return TalentAnalysis(pointsAvailable, listOf(infantryTree, generalTree, skillsTree), recommendations)
+        return TalentAnalysis(pointsAvailable, trees, generateTalentRecommendations(pointsAvailable, trees))
     }
 
     private fun extractTalentPoints(text: String): Int {
-        val regex = Regex("""Talent Points:\s*(\d+)""")
-        return regex.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        return Regex("""talent\s*points?\s*[:=]?\s*(\d+)""", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
     }
 
     private fun parseTree(name: String, text: String): TalentTree {
-        val nodes = mutableListOf<TalentNode>()
-        val regex = Regex("""(\d+)/(\d+)""")
-        regex.findAll(text).forEach { match ->
-            val current = match.groupValues[1].toInt()
-            val max = match.groupValues[2].toInt()
-            nodes.add(TalentNode(current, max, current >= max))
-        }
+        val section = extractTreeSection(name, text)
+        val values = CaptureParsing.parseFractionPairs(section)
+            .filter { (_, max) -> max in 1..10 }
+            .distinct()
+        val nodes = values.map { (current, max) -> TalentNode(current, max, current >= max) }
         val totalPoints = nodes.sumOf { it.max }
         val investedPoints = nodes.sumOf { it.current }
         val completion = if (totalPoints > 0) investedPoints.toFloat() / totalPoints else 0f
         return TalentTree(name, nodes, completion)
     }
 
+    private fun extractTreeSection(treeName: String, text: String): String {
+        val lines = text.lines()
+        val start = lines.indexOfFirst { it.contains(treeName, ignoreCase = true) }
+        if (start < 0) return text
+        val nextHeader = lines.drop(start + 1).indexOfFirst { line ->
+            listOf("Infantry", "General", "Skills").any { label ->
+                !label.equals(treeName, ignoreCase = true) && line.contains(label, ignoreCase = true)
+            }
+        }
+        val end = if (nextHeader < 0) lines.size else start + 1 + nextHeader
+        return lines.subList(start, end).joinToString("\n")
+    }
+
     private fun generateTalentRecommendations(pointsAvailable: Int, trees: List<TalentTree>): List<String> {
         val recs = mutableListOf<String>()
-        recs.add("🌳 TALENT TREE ANALYSIS")
-        recs.add("")
-        if (pointsAvailable > 0) {
-            recs.add("⚡ You have $pointsAvailable talent points to spend!")
-            recs.add("")
+        recs.add("Talent tree analysis")
+        if (pointsAvailable > 0) recs.add("You have $pointsAvailable talent points ready to spend.")
+
+        val readableTrees = trees.filter { it.nodes.isNotEmpty() }
+        if (readableTrees.isEmpty()) {
+            recs.add("Node levels were not readable. Zoom the tree so its level fractions are visible, then capture again.")
+            return recs
         }
 
-        trees.forEach { tree ->
+        readableTrees.forEach { tree ->
             val percent = (tree.completionPercent * 100).toInt()
-            val maxedNodes = tree.nodes.count { it.isMaxed }
-            val totalNodes = tree.nodes.size
-            recs.add("📌 ${tree.name} Tree: $percent% complete ($maxedNodes/$totalNodes nodes maxed)")
-            val incomplete = tree.nodes.filter { !it.isMaxed }
-            if (incomplete.isNotEmpty()) {
-                val lowest = incomplete.minByOrNull { it.current.toFloat() / it.max }
-                lowest?.let { recs.add("   → Priority: ${it.current}/${it.max} node") }
+            val incomplete = tree.nodes.filterNot { it.isMaxed }
+            recs.add("${tree.name}: $percent% complete (${tree.nodes.count { it.isMaxed }}/${tree.nodes.size} nodes maxed).")
+            incomplete.minByOrNull { it.current.toFloat() / it.max }?.let { node ->
+                recs.add("${tree.name} next node: ${node.current}/${node.max}.")
             }
         }
 
-        recs.add("")
-        recs.add("🎯 RECOMMENDED PATH:")
-        val leastComplete = trees.minByOrNull { it.completionPercent }
-        leastComplete?.let {
-            recs.add("1. Finish ${it.name} tree first (only ${(it.completionPercent * 100).toInt()}% done)")
-        }
-        val infantryTree = trees.find { it.name == "Infantry" }
-        if (infantryTree != null && infantryTree.completionPercent < 1.0f) {
-            recs.add("2. Max Infantry ATK and DEF nodes for squad bonuses")
-        }
-        recs.add("3. General tree: Focus Speed → HP → DEF")
-        recs.add("4. Skills tree: Last priority unless skill-dependent hero")
-
+        val leastComplete = readableTrees.minByOrNull { it.completionPercent }
+        leastComplete?.let { recs.add("Spend the next point in the ${it.name} node with the lowest completion first, unless your current arena team depends on another tree.") }
+        if (pointsAvailable == 0) recs.add("No unspent points detected; save points until you can complete the current priority node.")
         return recs
     }
 
-    private fun ocr(bitmap: Bitmap): String {
-        val input = InputImage.fromBitmap(bitmap, 0)
+    private fun ocr(imageBitmap: Bitmap): String {
         var result = ""
         val latch = CountDownLatch(1)
-        recognizer.process(input)
+        recognizer.process(InputImage.fromBitmap(imageBitmap, 0))
             .addOnSuccessListener { result = it.text; latch.countDown() }
             .addOnFailureListener { latch.countDown() }
-        latch.await()
+        latch.await(4, TimeUnit.SECONDS)
         return result
     }
 }

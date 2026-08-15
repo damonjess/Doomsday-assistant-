@@ -11,6 +11,7 @@ class ScreenRegionExtractor(private val bitmap: Bitmap) {
     data class Region(val name: String, val rect: Rect, val description: String)
 
     fun getHeroProfileRegions(): List<Region> = listOf(
+        // The hero-information panel is on the right side of the supplied 2808×1256 landscape screen.
         Region("hero_name", pctRect(0.62, 0.08, 0.95, 0.18), "Hero name + title"),
         Region("hero_class", pctRect(0.62, 0.18, 0.95, 0.25), "Class badges"),
         Region("stars", pctRect(0.62, 0.25, 0.85, 0.32), "Star rating"),
@@ -22,10 +23,10 @@ class ScreenRegionExtractor(private val bitmap: Bitmap) {
     )
 
     fun getTalentTreeRegions(): List<Region> = listOf(
-        Region("talent_points", pctRect(0.70, 0.02, 0.95, 0.08), "Talent Points"),
+        Region("talent_points", pctRect(0.77, 0.02, 0.95, 0.10), "Talent Points"),
         Region("infantry_tree", pctRect(0.35, 0.05, 0.65, 0.50), "Red Infantry nodes"),
-        Region("general_tree", pctRect(0.55, 0.45, 0.85, 0.95), "Blue General nodes"),
-        Region("skills_tree", pctRect(0.05, 0.45, 0.40, 0.95), "Grey Skills nodes"),
+        Region("general_tree", pctRect(0.05, 0.45, 0.40, 0.95), "Grey General nodes"),
+        Region("skills_tree", pctRect(0.55, 0.45, 0.95, 0.95), "Blue Skills nodes"),
         Region("tree_tabs", pctRect(0.40, 0.88, 0.60, 0.95), "Bottom tabs")
     )
 
@@ -34,7 +35,7 @@ class ScreenRegionExtractor(private val bitmap: Bitmap) {
         Region("skill_description", pctRect(0.55, 0.25, 0.95, 0.55), "Description text"),
         Region("upgrade_preview", pctRect(0.55, 0.55, 0.95, 0.68), "Upgrade Preview"),
         Region("fragment_info", pctRect(0.55, 0.72, 0.95, 0.82), "Fragment count"),
-        Region("skill_levels", pctRect(0.15, 0.15, 0.55, 0.85), "Center skill icons"),
+        Region("skill_levels", pctRect(0.15, 0.15, 0.55, 0.85), "Centre skill icons"),
         Region("action_buttons", pctRect(0.55, 0.85, 0.95, 0.95), "EXCHANGE / LEVEL UP")
     )
 

@@ -69,7 +69,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="How to use:\n\n1. Grant overlay permission\n2. Start the assistant\n3. Open Doomsday: Last Survivors\n4. Go to a hero screen\n5. LONG-PRESS the floating button\n6. Select 'Save Hero to Arena'\n7. Repeat for all your heroes\n8. Tap 'Arena of Doom' to build teams"
+        android:text="How to use:\n\n1. Grant overlay permission\n2. Start the assistant\n3. Open Doomsday: Last Survivors\n4. Open a hero profile\n5. TAP the floating button to save that hero\n6. Wait for the ‘saved to Arena roster’ message\n7. Long-press only if the app asks you to confirm a hero\n8. Repeat, then tap ‘Arena of Doom’ to build teams"
         android:textSize="12sp"
         android:textColor="#888888"
         android:layout_marginTop="8dp"

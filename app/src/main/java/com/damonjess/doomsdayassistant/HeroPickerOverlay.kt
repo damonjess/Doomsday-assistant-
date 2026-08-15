@@ -50,6 +50,7 @@ class HeroPickerOverlay : Service() {
         val squad = intent?.getIntExtra("squad", 0) ?: 0
 
         gameStats = StatsExtractor.GameStats(level, power, stars, skills, dmg, hp, def, squad)
+        selectedHero = HeroDatabase.findHeroByName(intent?.getStringExtra("detected_hero_name").orEmpty())
         showOverlay()
         return START_NOT_STICKY
     }
@@ -62,6 +63,7 @@ class HeroPickerOverlay : Service() {
 
         val gs = gameStats!!
         view.findViewById<TextView>(R.id.picker_stats_text).text = """
+            ${selectedHero?.let { "Detected hero: ${it.name} (confirm before saving)" } ?: "Hero could not be identified — choose it below"}
             Level: ${gs.level} | Stars: ${gs.stars}⭐
             Power: ${gs.power.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")}
             DMG: ${gs.dmg} | HP: ${gs.hp} | DEF: ${gs.def}
@@ -83,6 +85,10 @@ class HeroPickerOverlay : Service() {
                     height = ViewGroup.LayoutParams.WRAP_CONTENT
                     columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
                     setMargins(6, 6, 6, 6)
+                }
+                if (hero.id == selectedHero?.id) {
+                    setBackgroundColor(0xFFE94560.toInt())
+                    setTextColor(0xFFFFFFFF.toInt())
                 }
                 setOnClickListener {
                     Log.d("DoomsdayCapture", "Hero selected: ${hero.name}")

@@ -5,6 +5,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class ProfileScreenAnalyzer {
 
@@ -28,149 +29,120 @@ class ProfileScreenAnalyzer {
     fun analyze(bitmap: Bitmap, rawText: String): ProfileAnalysis {
         val extractor = ScreenRegionExtractor(bitmap)
         val regions = extractor.getHeroProfileRegions()
+        fun regionText(name: String) = ocr(extractor.crop(regions.first { it.name == name }))
 
-        val nameRegion = regions.find { it.name == "hero_name" }!!
-        val nameText = ocr(extractor.crop(nameRegion))
-        val heroName = extractHeroName(nameText)
+        val nameText = regionText("hero_name")
+        val levelText = regionText("level_exp")
+        val statsText = regionText("stats_block")
+        val powerText = regionText("power_score")
+        val skillText = regionText("skill_icons")
+        val starsText = regionText("stars")
+        val allText = listOf(rawText, nameText, levelText, statsText, powerText, skillText, starsText)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+
+        val detectedHero = HeroDatabase.findHeroByName(nameText) ?: HeroDatabase.findHeroByName(rawText)
+        val heroName = detectedHero?.name ?: extractFallbackName(nameText)
         val heroTitle = extractHeroTitle(nameText)
-
-        val levelRegion = regions.find { it.name == "level_exp" }!!
-        val levelText = ocr(extractor.crop(levelRegion))
-        val level = extractLevel(levelText)
-        val isMaxLevel = levelText.contains("3,100,000/3,100,000") || levelText.contains("max", ignoreCase = true)
-
-        val statsRegion = regions.find { it.name == "stats_block" }!!
-        val statsText = ocr(extractor.crop(statsRegion))
-        val stats = extractStats(statsText)
-
-        val powerRegion = regions.find { it.name == "power_score" }!!
-        val powerText = ocr(extractor.crop(powerRegion))
-        val power = extractPower(powerText)
-
-        val skillRegion = regions.find { it.name == "skill_icons" }!!
-        val skillText = ocr(extractor.crop(skillRegion))
-        val skillLevels = extractSkillLevels(skillText)
-
+        val level = CaptureParsing.parseLevel(levelText).takeIf { it > 0 } ?: CaptureParsing.parseLevel(rawText)
+        val isMaxLevel = allText.contains("max", ignoreCase = true) ||
+            Regex("""\b(3,?100,?000)\s*/\s*\1\b""").containsMatchIn(allText)
+        val stats = extractStats("$statsText\n$rawText")
+        val power = CaptureParsing.parseLargestNumber(powerText).takeIf { it > 0 }
+            ?: CaptureParsing.parseLabeledNumber(rawText, "power", "might").toLong()
+        val skillLevels = extractSkillLevels("$skillText\n$rawText")
+        val stars = CaptureParsing.parseStars("$starsText\n$nameText\n$rawText")
         val recommendations = generateProfileRecommendations(heroName, level, isMaxLevel, stats, skillLevels, power)
 
-        return ProfileAnalysis(heroName, heroTitle, level, isMaxLevel, extractStars(rawText), power, stats, skillLevels, recommendations)
+        return ProfileAnalysis(heroName, heroTitle, level, isMaxLevel, stars, power, stats, skillLevels, recommendations)
     }
 
-    private fun extractHeroName(text: String): String {
-        val knownHeroes = listOf(
-            "Miyamoto Doichi", "Norah", "Ammara", "Park Dong-wook", "Lynne",
-            "Maddie", "Sarge", "Ghost", "Reaper", "Jeb", "Chef", "Doc", 
-            "Witch", "Ash", "Nikola", "Shadow",
-            "Claude Le Blanc", "Peggy"
-        )
-        for (name in knownHeroes) {
-            if (text.contains(name, ignoreCase = true)) return name
-        }
-        val lines = text.lines().filter { it.length > 3 }
-        return lines.maxByOrNull { it.length } ?: "Unknown"
+    private fun extractFallbackName(text: String): String {
+        return CaptureParsing.firstMeaningfulLine(
+            text,
+            setOf("hero", "skills", "level", "power", "might", "details")
+        ).ifBlank { "Unknown hero" }
     }
 
     private fun extractHeroTitle(text: String): String {
-        val titlePatterns = listOf(
-            "Scorched Earth Wanderer", "Reborn Guardian", 
-            "Greenfield Mentor", "Ray of Hope"
-        )
-        for (title in titlePatterns) {
-            if (text.contains(title, ignoreCase = true)) return title
-        }
-        return ""
-    }
-
-    private fun extractLevel(text: String): Int {
-        val regex = Regex("""[Ll][Vv]\s*(\d+)""")
-        return regex.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-    }
-
-    private fun extractStars(text: String): Int {
-        val starRegex = Regex("""(\d+)\s*[★⭐]""")
-        return starRegex.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val lines = text.lineSequence().map(String::trim).filter(String::isNotBlank).toList()
+        return lines.drop(1).firstOrNull { it.any(Char::isLetter) && it.length >= 4 } ?: ""
     }
 
     private fun extractStats(text: String): HeroStatsExtracted {
-        val dmgRegex = Regex("""DMG\s*[:|\s]*([\d,]+)""")
-        val hpRegex = Regex("""HP\s*[:|\s]*([\d,]+)""")
-        val defRegex = Regex("""DEF\s*[:|\s]*([\d,]+)""")
-        val squadRegex = Regex("""Squad\s*[:|\s]*([\d,]+)""")
-        fun parse(regex: Regex): Int {
-            return regex.find(text)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull() ?: 0
-        }
-        return HeroStatsExtracted(parse(dmgRegex), parse(hpRegex), parse(defRegex), parse(squadRegex))
-    }
-
-    private fun extractPower(text: String): Long {
-        val regex = Regex("""([\d,]+)""")
-        val matches = regex.findAll(text.replace(" ", ""))
-        // Power is the largest number in the region
-        return matches.mapNotNull { 
-            it.groupValues[1].replace(",", "").toLongOrNull() 
-        }.maxOrNull() ?: 0
+        return HeroStatsExtracted(
+            dmg = CaptureParsing.parseLabeledNumber(text, "dmg", "damage", "atk", "attack"),
+            hp = CaptureParsing.parseLabeledNumber(text, "hp", "health"),
+            def = CaptureParsing.parseLabeledNumber(text, "def", "defense"),
+            squad = CaptureParsing.parseLabeledNumber(text, "squad", "troops")
+        )
     }
 
     private fun extractSkillLevels(text: String): List<SkillLevelInfo> {
-        val levels = mutableListOf<SkillLevelInfo>()
-        // Match both "5/5" and standalone digits like "5", "4"
-        val regex = Regex("""(\d+)(?:/(\d+))?""")
-        val matches = regex.findAll(text).toList()
-        matches.forEachIndexed { index, match ->
-            if (index >= 5) return@forEachIndexed // Max 5 skills
-            val current = match.groupValues[1].toIntOrNull() ?: 0
-            val max = match.groupValues[2].toIntOrNull() ?: 5
-            levels.add(SkillLevelInfo(index + 1, current, max, current >= max))
+        val levels = CaptureParsing.parseFractionPairs(text)
+            .filter { (_, max) -> max in 1..10 }
+            .take(5)
+            .map { it.first to it.second }
+            .ifEmpty {
+                CaptureParsing.parseSkillLevels(text).map { it to 5 }
+            }
+        return levels.mapIndexed { index, (current, max) ->
+            SkillLevelInfo(index + 1, current, max, current >= max)
         }
-        return levels
     }
 
-    private fun generateProfileRecommendations(heroName: String, level: Int, isMaxLevel: Boolean,
-        stats: HeroStatsExtracted, skillLevels: List<SkillLevelInfo>, power: Long): List<String> {
+    private fun generateProfileRecommendations(
+        heroName: String,
+        level: Int,
+        isMaxLevel: Boolean,
+        stats: HeroStatsExtracted,
+        skillLevels: List<SkillLevelInfo>,
+        power: Long
+    ): List<String> {
         val recs = mutableListOf<String>()
-        recs.add("🎯 $heroName Analysis")
-        recs.add("Power: ${power.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")}")
-        recs.add("")
+        recs.add("$heroName profile analysis")
+        if (power > 0) recs.add("Power: ${formatNumber(power)}")
 
-        if (!isMaxLevel) recs.add("⚠️ Level $level — NOT maxed. Priority: Level up first!")
-        else recs.add("✅ Level $level — MAXED")
+        when {
+            level <= 0 -> recs.add("Capture the level area clearly before choosing an upgrade priority.")
+            !isMaxLevel -> recs.add("Level $level is not maxed; increase level before spending scarce skill resources.")
+            else -> recs.add("Level $level is maxed.")
+        }
 
         val incompleteSkills = skillLevels.filter { !it.isMaxed }
         if (incompleteSkills.isNotEmpty()) {
-            recs.add("")
-            recs.add("📋 SKILL PRIORITY:")
-            incompleteSkills.sortedBy { it.current }.forEach { skill ->
-                recs.add("• Skill ${skill.slot}: ${skill.current}/${skill.max} ← Upgrade this!")
+            incompleteSkills.sortedBy { it.current.toFloat() / it.max }.forEach { skill ->
+                recs.add("Next skill target: slot ${skill.slot} (${skill.current}/${skill.max}).")
             }
+        } else if (skillLevels.isNotEmpty()) {
+            recs.add("All detected skills are at their current cap.")
         } else {
-            recs.add("✅ All skills maxed")
+            recs.add("No skill levels were read; open the skill page and capture it for specific advice.")
         }
 
-        recs.add("")
-        recs.add("📊 STATS:")
-        recs.add("• DMG: ${stats.dmg.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")}")
-        recs.add("• HP: ${stats.hp.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")}")
-        recs.add("• DEF: ${stats.def.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")}")
-        recs.add("• Squad: ${stats.squad.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")}")
-
-        val hero = HeroDatabase.findHeroByName(heroName)
-        hero?.let {
-            recs.add("")
-            recs.add("🎭 ROLE: ${it.role} | ${it.faction}")
-            recs.add("💡 ${it.skills.firstOrNull()?.description ?: ""}")
+        if (stats.dmg > 0 || stats.hp > 0 || stats.def > 0 || stats.squad > 0) {
+            recs.add("Stats read — DMG ${formatNumber(stats.dmg)}, HP ${formatNumber(stats.hp)}, DEF ${formatNumber(stats.def)}, Squad ${formatNumber(stats.squad)}.")
         }
 
+        HeroDatabase.findHeroByName(heroName)?.let { hero ->
+            recs.add("Arena role: ${hero.role}; faction: ${hero.faction}.")
+            hero.skills.sortedBy { it.priority }.firstOrNull()?.let { skill ->
+                recs.add("Priority skill: ${skill.name} — ${skill.description}")
+            }
+        }
         return recs
     }
 
+    private fun formatNumber(value: Number): String = value.toString()
+        .replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")
+
     private fun ocr(bitmap: Bitmap): String {
-        val input = InputImage.fromBitmap(bitmap, 0)
         var result = ""
         val latch = CountDownLatch(1)
-        recognizer.process(input)
+        recognizer.process(InputImage.fromBitmap(bitmap, 0))
             .addOnSuccessListener { result = it.text; latch.countDown() }
             .addOnFailureListener { latch.countDown() }
-        latch.await()
+        latch.await(4, TimeUnit.SECONDS)
         return result
     }
 }

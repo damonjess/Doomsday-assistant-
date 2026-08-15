@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -13,6 +14,7 @@ import androidx.recyclerview.widget.RecyclerView
 
 class ArenaOfDoomActivity : AppCompatActivity() {
 
+    private lateinit var arenaScroll: ScrollView
     private lateinit var rosterRecycler: RecyclerView
     private lateinit var emptyState: TextView
     private lateinit var rosterCount: TextView
@@ -27,6 +29,7 @@ class ArenaOfDoomActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_arena_of_doom)
 
+        arenaScroll = findViewById(R.id.arena_scroll)
         rosterRecycler = findViewById(R.id.roster_recycler)
         emptyState = findViewById(R.id.empty_state)
         rosterCount = findViewById(R.id.roster_count)
@@ -36,7 +39,6 @@ class ArenaOfDoomActivity : AppCompatActivity() {
 
         storage = HeroCaptureStorage(this)
         adapter = CapturedHeroAdapter { hero -> removeHero(hero) }
-
         rosterRecycler.layoutManager = LinearLayoutManager(this)
         rosterRecycler.adapter = adapter
 
@@ -44,11 +46,7 @@ class ArenaOfDoomActivity : AppCompatActivity() {
             storage.clearRoster()
             refreshRoster()
         }
-
-        optimizeButton.setOnClickListener {
-            runOptimization()
-        }
-
+        optimizeButton.setOnClickListener { runOptimization() }
         refreshRoster()
     }
 
@@ -61,15 +59,11 @@ class ArenaOfDoomActivity : AppCompatActivity() {
         val heroes = storage.getAllHeroes()
         rosterCount.text = "Roster: ${heroes.size}/50"
         adapter.submitList(heroes)
-
-        if (heroes.isEmpty()) {
-            emptyState.visibility = View.VISIBLE
-            rosterRecycler.visibility = View.GONE
-            resultContainer.visibility = View.GONE
-        } else {
-            emptyState.visibility = View.GONE
-            rosterRecycler.visibility = View.VISIBLE
-        }
+        emptyState.visibility = if (heroes.isEmpty()) View.VISIBLE else View.GONE
+        rosterRecycler.visibility = if (heroes.isEmpty()) View.GONE else View.VISIBLE
+        optimizeButton.isEnabled = heroes.size >= 2
+        optimizeButton.alpha = if (heroes.size >= 2) 1f else 0.55f
+        if (heroes.isEmpty()) resultContainer.visibility = View.GONE
     }
 
     private fun removeHero(hero: CapturedHero) {
@@ -79,69 +73,89 @@ class ArenaOfDoomActivity : AppCompatActivity() {
 
     private fun runOptimization() {
         val roster = storage.getAllHeroes()
-        if (roster.isEmpty()) {
+        if (roster.size < 2) {
+            showMessage("Capture at least two heroes before comparing pairs.")
             return
         }
 
-        val optimizer = ArenaOfDoomOptimizer()
-        val result = optimizer.optimize(roster)
-
-        resultContainer.visibility = View.VISIBLE
-        resultContainer.removeAllViews()
-
-        val bestTeam = result.bestOverallTeam
-        val pair = result.bestPair
-
-        addResultHeader("🏆 BEST 5-TILE TEAM")
-        addResultText("Score: ${bestTeam.teamScore.toInt()}/100 | Synergy: ${bestTeam.synergyScore.toInt()} | Coverage: ${bestTeam.coverageScore.toInt()}")
-
-        val tiles = listOf(bestTeam.tile1, bestTeam.tile2, bestTeam.tile3, bestTeam.tile4, bestTeam.tile5)
-        tiles.forEachIndexed { index, tile ->
-            val heroes = tile.heroes.joinToString(" + ") { it.name }
-            val pairIndicator = if (tile.isPaired) "🔗 PAIR" else "Solo"
-            addResultText("Tile ${index + 1}: $heroes ($pairIndicator)")
-        }
-
-        addResultHeader("🔗 BEST PAIR")
-        addResultText("${pair.first.name} + ${pair.second.name}")
-        addResultText(result.pairAnalysis)
-
-        addResultHeader("📊 ROLE COVERAGE")
-        result.roleCoverage.forEach { (role, count) ->
-            addResultText("• $role: $count")
-        }
-
-        addResultHeader("🎭 FACTION BONUS")
-        result.factionBonus.forEach { (faction, count) ->
-            addResultText("• $faction: $count")
-        }
-
-        if (result.topTeams.size > 1) {
-            addResultHeader("🥈 ALTERNATIVE TEAMS")
-            result.topTeams.drop(1).take(3).forEachIndexed { index, team ->
-                addResultText("Alt ${index + 1}: Score ${team.teamScore.toInt()} | Best pair: ${team.bestPair()?.first?.name} + ${team.bestPair()?.second?.name}")
+        optimizeButton.isEnabled = false
+        try {
+            val pair = ArenaPairAdvisor.findBestPair(roster)
+            if (pair == null) {
+                showMessage("No valid hero pair was found. Re-capture the hero profiles and try again.")
+                return
             }
+
+            resultContainer.visibility = View.VISIBLE
+            resultContainer.removeAllViews()
+            addResultHeader("BEST ARENA PAIR")
+            addResultText("${pair.first.name} + ${pair.second.name}")
+            addResultText("Pair score: ${pair.score.toInt()}/100")
+            addResultText(pair.explanation)
+            pair.dataNotice?.let { addResultText("Data note: $it") }
+
+            // The pair answer is already visible above. The five-tile optimiser is an enhancement,
+            // so it is contained here rather than being allowed to close or restart this activity.
+            val result = ArenaOfDoomOptimizer().optimize(roster)
+            if (result.topTeams.isEmpty()) {
+                addResultHeader("5-TILE TEAM")
+                addResultText("A five-hero team needs a tank or support plus a damage hero. Your best pair above is still valid.")
+            } else {
+                val bestTeam = result.bestOverallTeam
+                addResultHeader("BEST 5-TILE TEAM")
+                addResultText(
+                    "Score: ${bestTeam.teamScore.toInt()}/100 | " +
+                        "Synergy: ${bestTeam.synergyScore.toInt()} | Coverage: ${bestTeam.coverageScore.toInt()}"
+                )
+                listOf(bestTeam.tile1, bestTeam.tile2, bestTeam.tile3, bestTeam.tile4, bestTeam.tile5)
+                    .filter { tile -> tile.heroes.isNotEmpty() && tile.heroes.none { it.id.isBlank() } }
+                    .forEachIndexed { index, tile ->
+                        val heroes = tile.heroes.joinToString(" + ") { it.name }
+                        addResultText("Tile ${index + 1}: $heroes${if (tile.isPaired) " (pair)" else ""}")
+                    }
+            }
+
+            addResultHeader("ROSTER COVERAGE")
+            roster.groupingBy { it.role }.eachCount().forEach { (role, count) ->
+                addResultText("$role: $count")
+            }
+        } catch (error: Exception) {
+            // Keep the user on the Arena screen and show an actionable error instead of allowing an
+            // unhandled failure to return them to the launcher activity.
+            showMessage("The full-team calculation could not finish. Your saved heroes remain safe. Try the best pair after re-opening Arena.")
+        } finally {
+            optimizeButton.isEnabled = roster.size >= 2
+            optimizeButton.alpha = if (roster.size >= 2) 1f else 0.55f
+            arenaScroll.post { arenaScroll.fullScroll(View.FOCUS_DOWN) }
         }
     }
 
+    private fun showMessage(message: String) {
+        resultContainer.visibility = View.VISIBLE
+        resultContainer.removeAllViews()
+        addResultHeader("ARENA ADVICE")
+        addResultText(message)
+        arenaScroll.post { arenaScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
     private fun addResultHeader(text: String) {
-        val tv = TextView(this).apply {
+        val view = TextView(this).apply {
             this.text = "\n$text"
             textSize = 16f
             setTextColor(android.graphics.Color.parseColor("#e94560"))
             setTypeface(null, android.graphics.Typeface.BOLD)
         }
-        resultContainer.addView(tv)
+        resultContainer.addView(view)
     }
 
     private fun addResultText(text: String) {
-        val tv = TextView(this).apply {
+        val view = TextView(this).apply {
             this.text = text
             textSize = 13f
             setTextColor(android.graphics.Color.parseColor("#e0e0e0"))
             setPadding(0, 4, 0, 4)
         }
-        resultContainer.addView(tv)
+        resultContainer.addView(view)
     }
 }
 
@@ -164,8 +178,11 @@ class CapturedHeroAdapter(private val onRemove: (CapturedHero) -> Unit) :
         val hero = heroes[position]
         holder.name.text = hero.name
         holder.info.text = "${hero.role} | ${hero.faction} | Lv${hero.level} | ${hero.stars}★"
-        val powerStr = hero.power.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")
-        holder.power.text = "⚡ $powerStr"
+        holder.power.text = if (hero.power > 0) {
+            "⚡ ${hero.power.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")}" 
+        } else {
+            "⚡ Power not read — re-capture for stat weighting"
+        }
         holder.remove.setOnClickListener { onRemove(hero) }
     }
 

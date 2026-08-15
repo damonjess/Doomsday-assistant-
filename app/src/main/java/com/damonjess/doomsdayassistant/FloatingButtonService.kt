@@ -13,8 +13,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
-import android.view.*
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
 import android.widget.ImageButton
 import android.widget.PopupMenu
 import android.widget.Toast
@@ -22,92 +27,149 @@ import android.widget.Toast
 class FloatingButtonService : Service() {
 
     private lateinit var windowManager: WindowManager
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var floatingView: View? = null
     private var params: WindowManager.LayoutParams? = null
     private var mode = MODE_ANALYZE
+    private var stoppedByUser = false
+    private var lastTapTime = 0L
+
+    private val recoveryRunnable = object : Runnable {
+        override fun run() {
+            if (!stoppedByUser) {
+                ensureFloatingButton()
+                mainHandler.postDelayed(this, RECOVERY_INTERVAL_MS)
+            }
+        }
+    }
 
     companion object {
         const val MODE_ANALYZE = "analyze"
         const val MODE_SAVE_ARENA = "save_arena"
         const val ACTION_STOP = "com.damonjess.doomsdayassistant.STOP_FLOATING_BUTTON"
+        const val ACTION_RESTORE = "com.damonjess.doomsdayassistant.RESTORE_FLOATING_BUTTON"
         private const val NOTIF_ID = 42
         private const val CHANNEL_ID = "doomsday_overlay"
+        private const val RECOVERY_INTERVAL_MS = 2_000L
+        private const val LONG_PRESS_MS = 600L
     }
 
     override fun onCreate() {
         super.onCreate()
-
-        // MUST happen before anything else, and within ~5s of the service starting
         startForegroundCompat()
-
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        ensureFloatingButton()
+        mainHandler.post(recoveryRunnable)
+    }
 
-        floatingView = LayoutInflater.from(this).inflate(R.layout.floating_button, null)
-        val button = floatingView?.findViewById<ImageButton>(R.id.floating_button)
-
-        params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 100
-            y = 200
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stoppedByUser = true
+                val stopCaptureIntent = Intent(this, ScreenCaptureService::class.java).apply {
+                    action = ScreenCaptureService.ACTION_STOP
+                }
+                startService(stopCaptureIntent)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_RESTORE, null -> {
+                stoppedByUser = false
+                ensureFloatingButton()
+            }
         }
+        return START_STICKY
+    }
 
+    private fun ensureFloatingButton() {
+        if (stoppedByUser || !Settings.canDrawOverlays(this)) return
+        val existing = floatingView
+        if (existing != null && existing.isAttachedToWindow) return
+
+        safeRemoveFloatingButton()
+        try {
+            val view = LayoutInflater.from(this).inflate(R.layout.floating_button, null)
+            floatingView = view
+            params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                } else {
+                    @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+                },
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = 100
+                y = 200
+            }
+            installTouchHandler(view.findViewById(R.id.floating_button))
+            windowManager.addView(view, params)
+            Log.d("DoomsdayCapture", "Floating button attached")
+        } catch (error: Exception) {
+            floatingView = null
+            Log.e("DoomsdayCapture", "Could not attach floating button; will retry", error)
+            mainHandler.postDelayed({ ensureFloatingButton() }, RECOVERY_INTERVAL_MS)
+        }
+    }
+
+    private fun installTouchHandler(button: ImageButton?) {
+        button ?: return
         var initialX = 0
         var initialY = 0
         var touchX = 0f
         var touchY = 0f
         var isDragging = false
         var longPressTriggered = false
-        var lastTapTime = 0L
-        val longPressHandler = Handler(Looper.getMainLooper())
         var longPressRunnable: Runnable? = null
 
-        button?.setOnTouchListener { _, event ->
+        button.setOnTouchListener { anchor, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    initialX = params!!.x
-                    initialY = params!!.y
+                    initialX = params?.x ?: 100
+                    initialY = params?.y ?: 200
                     touchX = event.rawX
                     touchY = event.rawY
                     isDragging = false
                     longPressTriggered = false
-
                     longPressRunnable = Runnable {
                         longPressTriggered = true
                         mode = MODE_SAVE_ARENA
-                        Toast.makeText(this, "💾 Saving hero…", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "Saving hero…", Toast.LENGTH_SHORT).show()
                         triggerCapture()
                     }
-                    longPressHandler.postDelayed(longPressRunnable!!, 600)
+                    mainHandler.postDelayed(longPressRunnable!!, LONG_PRESS_MS)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - touchX
                     val dy = event.rawY - touchY
                     if (!longPressTriggered && !isDragging &&
-                        (kotlin.math.abs(dx) > 50 || kotlin.math.abs(dy) > 50)) {
-                        longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                        (kotlin.math.abs(dx) > 50 || kotlin.math.abs(dy) > 50)
+                    ) {
+                        longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                         isDragging = true
                     }
                     if (isDragging) {
-                        params!!.x = initialX + dx.toInt()
-                        params!!.y = initialY + dy.toInt()
-                        windowManager.updateViewLayout(floatingView, params)
+                        params?.let { windowParams ->
+                            windowParams.x = initialX + dx.toInt()
+                            windowParams.y = initialY + dy.toInt()
+                            try {
+                                floatingView?.let { windowManager.updateViewLayout(it, windowParams) }
+                            } catch (error: Exception) {
+                                Log.w("DoomsdayCapture", "Floating button moved while detached", error)
+                                ensureFloatingButton()
+                            }
+                        }
                     }
                 }
-                MotionEvent.ACTION_UP -> {
-                    longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
-                    if (!isDragging && !longPressTriggered) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    if (event.action == MotionEvent.ACTION_UP && !isDragging && !longPressTriggered) {
                         val now = System.currentTimeMillis()
                         if (now - lastTapTime < 300) {
-                            showModeMenu(button)
+                            showModeMenu(anchor)
                         } else {
                             mode = MODE_ANALYZE
                             triggerCapture()
@@ -119,98 +181,90 @@ class FloatingButtonService : Service() {
             }
             true
         }
-
-        windowManager.addView(floatingView, params)
     }
 
-    private fun startForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID, "Doomsday Overlay", NotificationManager.IMPORTANCE_LOW
-            )
-            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
-        }
-
-        val stopIntent = Intent(this, FloatingButtonService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPendingIntent = PendingIntent.getService(
-            this, 0, stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            Notification.Builder(this)
-        }
-        val notification = builder
-            .setContentTitle("Doomsday Assistant")
-            .setContentText("Overlay active — tap Stop to close")
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setOngoing(true)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPendingIntent)
-            .build()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // Special use wasn't a type before 34, so we just use 0 or none if it fits.
-            // Actually, for API 29-33, we can't use specialUse.
-            // If we don't need a specific type, we just pass the notification.
-            startForeground(NOTIF_ID, notification)
-        } else {
-            startForeground(NOTIF_ID, notification)
+    private fun triggerCapture() {
+        try {
+            if (ScreenCaptureState.resultCode != -1 || ScreenCaptureState.data == null) {
+                Toast.makeText(this, "Start the assistant again to renew screen capture", Toast.LENGTH_LONG).show()
+                ensureFloatingButton()
+                return
+            }
+            val captureIntent = Intent(this, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_CAPTURE
+                putExtra(ScreenCaptureService.EXTRA_MODE, mode)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(captureIntent)
+            } else {
+                startService(captureIntent)
+            }
+        } catch (error: Exception) {
+            Log.e("DoomsdayCapture", "Could not start capture", error)
+            Toast.makeText(this, "Capture could not start; the button is still ready", Toast.LENGTH_LONG).show()
+            ensureFloatingButton()
         }
     }
 
     private fun showModeMenu(anchor: View) {
         val popup = PopupMenu(this, anchor)
-        popup.menu.add("🏟️ Open Arena of Doom").setOnMenuItemClickListener {
+        popup.menu.add("Open Arena of Doom").setOnMenuItemClickListener {
             startActivity(Intent(this, ArenaOfDoomActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             })
             true
         }
-        popup.menu.add("❌ Close Assistant").setOnMenuItemClickListener {
+        popup.menu.add("Close Assistant").setOnMenuItemClickListener {
+            stoppedByUser = true
             stopSelf()
             true
         }
         popup.show()
     }
 
-    private fun triggerCapture() {
-        val stateCode = ScreenCaptureState.resultCode
-        val stateData = ScreenCaptureState.data
-        Log.d("DoomsdayCapture", "Triggering capture. StateCode: $stateCode, Data present: ${stateData != null}")
-        
-        // resultCode -1 is Activity.RESULT_OK. 
-        if (stateCode != -1 || stateData == null) {
-            Toast.makeText(this, "⚠️ Start the assistant from the app first!", Toast.LENGTH_SHORT).show()
-            return
+    private fun safeRemoveFloatingButton() {
+        val view = floatingView ?: return
+        try {
+            if (view.isAttachedToWindow) windowManager.removeView(view)
+        } catch (error: Exception) {
+            Log.w("DoomsdayCapture", "Floating button was already detached", error)
+        } finally {
+            floatingView = null
         }
-
-        val captureIntent = Intent(this, ScreenCaptureService::class.java).apply {
-            action = ScreenCaptureService.ACTION_CAPTURE
-            putExtra(ScreenCaptureService.EXTRA_MODE, mode)
-        }
-        startService(captureIntent)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            val stopCaptureIntent = Intent(this, ScreenCaptureService::class.java).apply {
-                action = ScreenCaptureService.ACTION_STOP
-            }
-            startService(stopCaptureIntent)
-            stopSelf()
-            return START_NOT_STICKY
+    private fun startForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(CHANNEL_ID, "Doomsday Overlay", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
-        return START_STICKY
+        val stopIntent = Intent(this, FloatingButtonService::class.java).apply { action = ACTION_STOP }
+        val stopPendingIntent = PendingIntent.getService(
+            this, 0, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION") Notification.Builder(this)
+        }
+        val notification = builder
+            .setContentTitle("Doomsday Assistant")
+            .setContentText("Capture button active")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setOngoing(true)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPendingIntent)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
     }
 
     override fun onDestroy() {
-        floatingView?.let { windowManager.removeView(it) }
+        stoppedByUser = true
+        mainHandler.removeCallbacksAndMessages(null)
+        safeRemoveFloatingButton()
         super.onDestroy()
     }
 

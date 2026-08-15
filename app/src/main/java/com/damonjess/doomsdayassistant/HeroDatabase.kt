@@ -308,11 +308,40 @@ object HeroDatabase {
     )
 
     fun findHeroByName(name: String): Hero? {
-        return heroes.find { 
-            it.name.equals(name, ignoreCase = true) || 
-            it.id.equals(name, ignoreCase = true) ||
-            name.contains(it.name, ignoreCase = true)
+        val input = CaptureParsing.compact(name)
+        if (input.isBlank()) return null
+
+        return heroes
+            .map { hero -> hero to CaptureParsing.compact(hero.name) }
+            .sortedByDescending { (_, heroName) -> heroName.length }
+            .firstOrNull { (hero, heroName) ->
+                input == heroName ||
+                    input == CaptureParsing.compact(hero.id) ||
+                    input.contains(heroName) ||
+                    heroName.contains(input) ||
+                    (input.length >= 5 && editDistance(input, heroName) <= 1)
+            }
+            ?.first
+    }
+
+    private fun editDistance(left: String, right: String): Int {
+        if (left == right) return 0
+        if (kotlin.math.abs(left.length - right.length) > 1) return Int.MAX_VALUE
+        var previous = IntArray(right.length + 1) { it }
+        for (i in left.indices) {
+            val current = IntArray(right.length + 1)
+            current[0] = i + 1
+            for (j in right.indices) {
+                val substitutionCost = if (left[i] == right[j]) 0 else 1
+                current[j + 1] = minOf(
+                    current[j] + 1,
+                    previous[j + 1] + 1,
+                    previous[j] + substitutionCost
+                )
+            }
+            previous = current
         }
+        return previous[right.length]
     }
 
     fun findHeroesByRole(role: HeroRole): List<Hero> = heroes.filter { it.role == role }

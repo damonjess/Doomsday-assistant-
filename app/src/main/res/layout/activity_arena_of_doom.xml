@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/arena_scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#0f0f1a"
@@ -62,7 +63,7 @@
             android:id="@+id/empty_state"
             android:layout_width="match_parent"
             android:layout_height="200dp"
-            android:text="No heroes captured yet.\n\nGo to a hero profile in Doomsday and tap the floating button with 'Save to Arena' mode."
+            android:text="No heroes captured yet.\n\nGo to a hero profile in Doomsday and tap the floating button to save it to your Arena roster."
             android:textSize="14sp"
             android:textColor="#666666"
             android:gravity="center"

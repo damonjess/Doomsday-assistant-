@@ -22,13 +22,13 @@ class ArenaScreenAnalyzer {
         val regions = extractor.getArenaFormationRegions()
 
         val powerText = ocr(extractor.crop(regions.find { it.name == "total_power" }!!))
-        val totalPower = extractTotalPower(powerText)
+        val totalPower = extractTotalPower(powerText).takeIf { it > 0 } ?: extractTotalPower(rawText)
 
         val deployedText = ocr(extractor.crop(regions.find { it.name == "deployed_heroes" }!!))
-        val deployedHeroes = extractDeployedHeroes(deployedText)
+        val deployedHeroes = extractDeployedHeroes(deployedText).ifEmpty { extractDeployedHeroes(rawText) }
 
         val rosterText = ocr(extractor.crop(regions.find { it.name == "available_roster" }!!))
-        val availableHeroes = extractAvailableHeroes(rosterText)
+        val availableHeroes = extractAvailableHeroes(rosterText).ifEmpty { extractAvailableHeroes(rawText) }
 
         val composition = analyzeComposition(deployedHeroes)
         val recommendations = generateArenaRecommendations(deployedHeroes, availableHeroes, composition, totalPower)
@@ -36,38 +36,32 @@ class ArenaScreenAnalyzer {
         return ArenaAnalysis(deployedHeroes, totalPower, composition, recommendations)
     }
 
-    private fun extractTotalPower(text: String): Long {
-        val regex = Regex("""([\d,]+)""")
-        val match = regex.find(text.replace(" ", ""))
-        return match?.groupValues?.get(1)?.replace(",", "")?.toLongOrNull() ?: 0
-    }
+    private fun extractTotalPower(text: String): Long = CaptureParsing.parseLargestNumber(text)
 
     private fun extractDeployedHeroes(text: String): List<DeployedHero> {
-        val heroes = mutableListOf<DeployedHero>()
-        val knownHeroes = listOf("Miyamoto Doichi", "Norah", "Ammara", "Park Dong-wook", "Lynne",
-            "Maddie", "Sarge", "Ghost", "Reaper", "Jeb", "Chef", "Doc", "Witch", "Ash")
         val lines = text.lines()
-        knownHeroes.forEach { name ->
-            val nameLine = lines.indexOfFirst { it.contains(name, ignoreCase = true) }
-            if (nameLine != -1) {
-                val powerLine = lines.getOrNull(nameLine + 1) ?: ""
-                val powerMatch = Regex("""([\d,]+)""").find(powerLine)
-                val power = powerMatch?.groupValues?.get(1)?.replace(",", "")?.toLongOrNull() ?: 0
+        return HeroDatabase.getAllHeroes().mapNotNull { hero ->
+            val nameLine = lines.indexOfFirst { line ->
+                CaptureParsing.compact(line).contains(CaptureParsing.compact(hero.name))
+            }
+            if (nameLine < 0) null else {
+                val nearbyText = listOfNotNull(lines.getOrNull(nameLine), lines.getOrNull(nameLine + 1), lines.getOrNull(nameLine - 1))
+                    .joinToString(" ")
                 val position = when {
                     nameLine < lines.size / 3 -> "Front"
                     nameLine < lines.size * 2 / 3 -> "Mid"
                     else -> "Back"
                 }
-                heroes.add(DeployedHero(name, power, position))
+                DeployedHero(hero.name, CaptureParsing.parseLargestNumber(nearbyText), position)
             }
-        }
-        return heroes
+        }.distinctBy { it.name }
     }
 
     private fun extractAvailableHeroes(text: String): List<String> {
-        val knownHeroes = listOf("Miyamoto Doichi", "Norah", "Ammara", "Park Dong-wook", "Lynne",
-            "Maddie", "Sarge", "Ghost", "Reaper", "Jeb", "Chef", "Doc", "Witch", "Ash")
-        return knownHeroes.filter { text.contains(it, ignoreCase = true) }
+        val compact = CaptureParsing.compact(text)
+        return HeroDatabase.getAllHeroes()
+            .filter { compact.contains(CaptureParsing.compact(it.name)) }
+            .map { it.name }
     }
 
     private fun analyzeComposition(heroes: List<DeployedHero>): TeamComposition {
