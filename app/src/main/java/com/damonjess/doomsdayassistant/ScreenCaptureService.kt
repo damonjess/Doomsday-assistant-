@@ -180,6 +180,7 @@ class ScreenCaptureService : Service() {
                     mainHandler.post {
                         val restoreIntent = Intent(this@ScreenCaptureService, FloatingButtonService::class.java).apply {
                             action = FloatingButtonService.ACTION_RESTORE
+                            putExtra(FloatingButtonService.EXTRA_CAPTURE_FINISHED, true)
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             startForegroundService(restoreIntent)

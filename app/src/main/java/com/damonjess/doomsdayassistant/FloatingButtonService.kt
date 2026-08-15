@@ -33,6 +33,7 @@ class FloatingButtonService : Service() {
     private var mode = MODE_ANALYZE
     private var stoppedByUser = false
     private var lastTapTime = 0L
+    private var captureInFlight = false
 
     private val recoveryRunnable = object : Runnable {
         override fun run() {
@@ -52,6 +53,23 @@ class FloatingButtonService : Service() {
         private const val CHANNEL_ID = "doomsday_overlay"
         private const val RECOVERY_INTERVAL_MS = 2_000L
         private const val LONG_PRESS_MS = 600L
+        const val EXTRA_CAPTURE_FINISHED = "capture_finished"
+
+        private val OVERLAY_LOCK = Any()
+        @Volatile private var globallyAttachedView: View? = null
+        @Volatile private var globalWindowManager: WindowManager? = null
+
+        private fun removeGloballyAttachedOverlay() {
+            val view = globallyAttachedView ?: return
+            try {
+                globalWindowManager?.removeViewImmediate(view)
+            } catch (_: Exception) {
+                // The prior process/service may already have detached it.
+            } finally {
+                globallyAttachedView = null
+                globalWindowManager = null
+            }
+        }
     }
 
     override fun onCreate() {
@@ -75,6 +93,10 @@ class FloatingButtonService : Service() {
             }
             ACTION_RESTORE, null -> {
                 stoppedByUser = false
+                if (intent?.getBooleanExtra(EXTRA_CAPTURE_FINISHED, false) == true) {
+                    captureInFlight = false
+                    Toast.makeText(this, "Capture complete — button ready", Toast.LENGTH_SHORT).show()
+                }
                 ensureFloatingButton()
             }
         }
@@ -83,35 +105,42 @@ class FloatingButtonService : Service() {
 
     private fun ensureFloatingButton() {
         if (stoppedByUser || !Settings.canDrawOverlays(this)) return
-        val existing = floatingView
-        if (existing != null && existing.isAttachedToWindow) return
+        synchronized(OVERLAY_LOCK) {
+            val existing = floatingView
+            if (existing != null && existing.isAttachedToWindow && globallyAttachedView === existing) return
 
-        safeRemoveFloatingButton()
-        try {
-            val view = LayoutInflater.from(this).inflate(R.layout.floating_button, null)
-            floatingView = view
-            params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                } else {
-                    @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-                },
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = 100
-                y = 200
+            // A service restart can leave the old view visible even though this instance no longer
+            // owns it. Remove that stale window before adding the one active control.
+            safeRemoveFloatingButton()
+            removeGloballyAttachedOverlay()
+            try {
+                val view = LayoutInflater.from(this).inflate(R.layout.floating_button, null)
+                floatingView = view
+                params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    } else {
+                        @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+                    },
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    x = 100
+                    y = 200
+                }
+                installTouchHandler(view.findViewById(R.id.floating_button))
+                windowManager.addView(view, params)
+                globallyAttachedView = view
+                globalWindowManager = windowManager
+                Log.d("DoomsdayCapture", "Single floating button attached")
+            } catch (error: Exception) {
+                floatingView = null
+                Log.e("DoomsdayCapture", "Could not attach floating button; will retry", error)
+                mainHandler.postDelayed({ ensureFloatingButton() }, RECOVERY_INTERVAL_MS)
             }
-            installTouchHandler(view.findViewById(R.id.floating_button))
-            windowManager.addView(view, params)
-            Log.d("DoomsdayCapture", "Floating button attached")
-        } catch (error: Exception) {
-            floatingView = null
-            Log.e("DoomsdayCapture", "Could not attach floating button; will retry", error)
-            mainHandler.postDelayed({ ensureFloatingButton() }, RECOVERY_INTERVAL_MS)
         }
     }
 
@@ -185,11 +214,17 @@ class FloatingButtonService : Service() {
 
     private fun triggerCapture() {
         try {
+            if (captureInFlight) {
+                Toast.makeText(this, "Already reading the current screen…", Toast.LENGTH_SHORT).show()
+                return
+            }
             if (ScreenCaptureState.resultCode != -1 || ScreenCaptureState.data == null) {
                 Toast.makeText(this, "Start the assistant again to renew screen capture", Toast.LENGTH_LONG).show()
                 ensureFloatingButton()
                 return
             }
+            captureInFlight = true
+            Toast.makeText(this, "Reading hero profile…", Toast.LENGTH_SHORT).show()
             val captureIntent = Intent(this, ScreenCaptureService::class.java).apply {
                 action = ScreenCaptureService.ACTION_CAPTURE
                 putExtra(ScreenCaptureService.EXTRA_MODE, mode)
@@ -201,6 +236,7 @@ class FloatingButtonService : Service() {
             }
         } catch (error: Exception) {
             Log.e("DoomsdayCapture", "Could not start capture", error)
+            captureInFlight = false
             Toast.makeText(this, "Capture could not start; the button is still ready", Toast.LENGTH_LONG).show()
             ensureFloatingButton()
         }
@@ -229,6 +265,10 @@ class FloatingButtonService : Service() {
         } catch (error: Exception) {
             Log.w("DoomsdayCapture", "Floating button was already detached", error)
         } finally {
+            if (globallyAttachedView === view) {
+                globallyAttachedView = null
+                globalWindowManager = null
+            }
             floatingView = null
         }
     }
