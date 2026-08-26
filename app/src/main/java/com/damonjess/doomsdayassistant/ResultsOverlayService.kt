@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.IBinder
 import android.view.*
 import android.widget.*
-import com.google.android.material.tabs.TabLayout
 
 class ResultsOverlayService : Service() {
 
@@ -29,12 +28,11 @@ class ResultsOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIF_ID, buildNotification())
-        }
-        showOverlay(intent)
+        // Staged captures now persist data for in-app analysis. Retain this service only as a safe
+        // compatibility endpoint for any old caller; never obscure the game with a full-screen panel.
+        val title = intent?.getStringExtra("title") ?: "Capture complete"
+        CaptureStatusOverlayService.show(this, "$title saved — open Arena for analysis")
+        stopSelf()
         return START_NOT_STICKY
     }
 
@@ -50,7 +48,8 @@ class ResultsOverlayService : Service() {
         val title = view.findViewById<TextView>(R.id.results_title)
         val scoreBar = view.findViewById<ProgressBar>(R.id.priority_score_bar)
         val scoreText = view.findViewById<TextView>(R.id.priority_score_text)
-        val tabLayout = view.findViewById<TabLayout>(R.id.tab_layout)
+        val upgradesTabButton = view.findViewById<Button>(R.id.upgrades_tab_button)
+        val arenaTabButton = view.findViewById<Button>(R.id.arena_tab_button)
         val recommendationsText = view.findViewById<TextView>(R.id.recommendations_text)
         val arenaText = view.findViewById<TextView>(R.id.arena_text)
         val closeButton = view.findViewById<Button>(R.id.close_button)
@@ -80,25 +79,24 @@ class ResultsOverlayService : Service() {
 
         recommendationsText.text = allText.toString().trim()
 
-        tabLayout.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
-            override fun onTabSelected(tab: TabLayout.Tab?) {
-                when (tab?.position) {
-                    0 -> {
-                        recommendationsText.visibility = View.VISIBLE
-                        arenaText.visibility = View.GONE
-                    }
-                    1 -> {
-                        recommendationsText.visibility = View.GONE
-                        arenaText.visibility = View.VISIBLE
-                        if (arenaText.text.isEmpty()) {
-                            arenaText.text = "🏟️ Arena data available in the Arena of Doom tab.\n\nTap the floating button → 'Open Arena of Doom' to build teams."
-                        }
-                    }
-                }
+        fun showUpgrades() {
+            recommendationsText.visibility = View.VISIBLE
+            arenaText.visibility = View.GONE
+            upgradesTabButton.setBackgroundColor(android.graphics.Color.parseColor("#e94560"))
+            arenaTabButton.setBackgroundColor(android.graphics.Color.parseColor("#333333"))
+        }
+        fun showArena() {
+            recommendationsText.visibility = View.GONE
+            arenaText.visibility = View.VISIBLE
+            if (arenaText.text.isEmpty()) {
+                arenaText.text = "Arena pairing is available in the Arena of Doom screen.\n\nDouble-tap the one floating button and choose Open Arena of Doom."
             }
-            override fun onTabUnselected(tab: TabLayout.Tab?) {}
-            override fun onTabReselected(tab: TabLayout.Tab?) {}
-        })
+            upgradesTabButton.setBackgroundColor(android.graphics.Color.parseColor("#333333"))
+            arenaTabButton.setBackgroundColor(android.graphics.Color.parseColor("#e94560"))
+        }
+        upgradesTabButton.setOnClickListener { showUpgrades() }
+        arenaTabButton.setOnClickListener { showArena() }
+        showUpgrades()
 
         closeButton.setOnClickListener {
             closeOverlay()

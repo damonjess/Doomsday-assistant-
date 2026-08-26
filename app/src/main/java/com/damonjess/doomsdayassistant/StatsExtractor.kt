@@ -26,9 +26,9 @@ class StatsExtractor(private val bitmap: Bitmap) {
         val squad: Int,
         val detectedHeroName: String = ""
     ) {
-        /** A hero must have a level plus either profile power or a complete core stat row before it can replace a saved roster entry. */
+        /** Only use a profile for stat-weighted analysis when the labelled value row is plausible. */
         fun hasUsefulStats(): Boolean = level > 0 && (
-            power > 0 || (dmg > 0 && hp > 0 && def > 0 && squad > 0)
+            power >= 10_000 || (dmg >= 100 && hp >= 1_000 && def >= 100 && squad >= 1_000)
         )
     }
 
@@ -49,32 +49,45 @@ class StatsExtractor(private val bitmap: Bitmap) {
         val starsText = ocr(starsBitmap)
 
         val hero = HeroDatabase.findHeroByName(nameText) ?: HeroDatabase.findHeroByName(fullText)
-        val allText = listOf(fullText, nameText, levelText, powerText, skillsText, statsText, starsText)
-            .filter { it.isNotBlank() }
-            .joinToString("\n")
-        val skillPairs = CaptureParsing.parseFractionPairs("$skillsText\n$fullText")
+        val skillPairs = CaptureParsing.parseFractionPairs(skillsText)
             .filter { (_, max) -> max in 1..10 }
             .take(5)
         val skills = if (skillPairs.isNotEmpty()) {
             skillPairs.map { it.first }
         } else {
-            CaptureParsing.parseSkillLevels("$skillsText\n$fullText")
+            CaptureParsing.parseSkillLevels(skillsText)
         }
 
         return GameStats(
-            level = CaptureParsing.parseLevel(levelText).takeIf { it > 0 } ?: CaptureParsing.parseLevel(fullText),
-            power = CaptureParsing.parseLargestNumber(powerText).takeIf { it > 0 }
-                ?: CaptureParsing.parseLabeledNumber(fullText, "power", "might", "total power").toLong(),
-            stars = CaptureParsing.parseStars("$starsText\n$nameText\n$fullText")
+            level = CaptureParsing.parseLevel(levelText),
+            // The gold Might value is deliberately parsed only from its own crop; the full screen
+            // also contains EXP and portrait levels that can otherwise win a "largest number" match.
+            power = plausibleNumbers(powerText, 10_000L, 1_000_000_000L).maxOrNull() ?: 0L,
+            stars = CaptureParsing.parseStars("$starsText\n$nameText")
                 .takeIf { it > 0 } ?: estimateGoldStars(starsBitmap),
             skillLevels = skills,
-            dmg = CaptureParsing.parseLabeledNumber(allText, "dmg", "damage", "atk", "attack", "infantry dmg"),
-            hp = CaptureParsing.parseLabeledNumber(allText, "hp", "health"),
-            def = CaptureParsing.parseLabeledNumber(allText, "def", "defense"),
-            squad = CaptureParsing.parseLabeledNumber(allText, "squad", "troops", "squad size"),
+            dmg = labelledValue(statsText, listOf("dmg", "damage", "atk", "attack"), 100, 10_000_000),
+            hp = labelledValue(statsText, listOf("hp", "health"), 1_000, 100_000_000),
+            def = labelledValue(statsText, listOf("def", "defense"), 100, 10_000_000),
+            squad = labelledValue(statsText, listOf("squad", "troops"), 1_000, 10_000_000),
             detectedHeroName = hero?.name.orEmpty()
         )
     }
+
+    private fun labelledValue(text: String, labels: List<String>, minimum: Int, maximum: Int): Int {
+        val labelPattern = labels.joinToString("|") { Regex.escape(it) }
+        return Regex("""(?:$labelPattern)\s*[:=|-]?\s*([0-9][0-9, .]*)""", RegexOption.IGNORE_CASE)
+            .findAll(text)
+            .mapNotNull { match -> match.groupValues[1].filter(Char::isDigit).toLongOrNull() }
+            .firstOrNull { value -> value in minimum.toLong()..maximum.toLong() }
+            ?.toInt() ?: 0
+    }
+
+    private fun plausibleNumbers(text: String, minimum: Long, maximum: Long): List<Long> =
+        Regex("""\d[\d, .]*""").findAll(text)
+            .mapNotNull { it.value.filter(Char::isDigit).toLongOrNull() }
+            .filter { it in minimum..maximum }
+            .toList()
 
     private fun estimateGoldStars(bitmap: Bitmap): Int {
         val width = bitmap.width

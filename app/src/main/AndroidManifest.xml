@@ -27,6 +27,11 @@
             android:label="Arena of Doom"
             android:theme="@style/Theme.AppCompat.Light.DarkActionBar" />
 
+        <activity android:name=".HeroAnalysisActivity"
+            android:exported="false"
+            android:label="Hero Analysis"
+            android:theme="@style/Theme.AppCompat.Light.DarkActionBar" />
+
         <service android:name=".FloatingButtonService"
             android:enabled="true"
             android:exported="false"
@@ -48,6 +53,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="analysis_overlay" />
+        </service>
+
+        <service android:name=".CaptureStatusOverlayService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="brief_capture_status" />
         </service>
 
         <service android:name=".HeroPickerOverlay"

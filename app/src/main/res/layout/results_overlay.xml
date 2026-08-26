@@ -56,26 +56,33 @@
                 android:textColor="#4CAF50" />
         </LinearLayout>
 
-        <com.google.android.material.tabs.TabLayout
-            android:id="@+id/tab_layout"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#16213e"
-            app:tabTextColor="#a0a0a0"
-            app:tabSelectedTextColor="#e94560"
-            app:tabIndicatorColor="#e94560"
+            android:orientation="horizontal"
             android:layout_marginBottom="8dp">
 
-            <com.google.android.material.tabs.TabItem
-                android:layout_width="wrap_content"
+            <Button
+                android:id="@+id/upgrades_tab_button"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:text="📋 Upgrades" />
+                android:layout_weight="1"
+                android:text="Upgrades"
+                android:textSize="12sp"
+                android:backgroundTint="#e94560"
+                android:textColor="#ffffff" />
 
-            <com.google.android.material.tabs.TabItem
-                android:layout_width="wrap_content"
+            <Button
+                android:id="@+id/arena_tab_button"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:text="🏟️ Arena" />
-        </com.google.android.material.tabs.TabLayout>
+                android:layout_weight="1"
+                android:text="Arena"
+                android:textSize="12sp"
+                android:layout_marginStart="8dp"
+                android:backgroundTint="#333333"
+                android:textColor="#ffffff" />
+        </LinearLayout>
 
         <ScrollView
             android:layout_width="match_parent"

@@ -56,14 +56,14 @@ class SkillsScreenAnalyzer {
     }
 
     private fun extractSkillLevel(text: String): Pair<Int, Int> {
-        val preferred = Regex("""(?:level|lv)\s*[:.]?\s*(\d+)\s*/\s*(\d+)""", RegexOption.IGNORE_CASE)
+        // The game shows several other skills' 5/5 or 4/5 badges around the selected skill.
+        // Do not treat the first badge in the screenshot as the selected skill's level.
+        val labeled = Regex("""(?:selected\s+)?(?:skill\s+)?(?:level|lv)\s*[:.]?\s*(\d+)\s*/\s*(\d+)""", RegexOption.IGNORE_CASE)
             .find(text)
-        val pair = preferred?.let { it.groupValues[1].toIntOrNull() to it.groupValues[2].toIntOrNull() }
-            ?: CaptureParsing.parseFractionPairs(text).firstOrNull { (_, max) -> max in 1..10 }
-        val current = pair?.first
-        val maximum = pair?.second
-        return if (current != null && maximum != null && maximum > 0) {
-            current.coerceAtLeast(0) to maximum.coerceAtLeast(current)
+        val current = labeled?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val maximum = labeled?.groupValues?.getOrNull(2)?.toIntOrNull()
+        return if (current != null && maximum != null && current in 0..10 && maximum in current..10) {
+            current to maximum
         } else {
             0 to 0
         }

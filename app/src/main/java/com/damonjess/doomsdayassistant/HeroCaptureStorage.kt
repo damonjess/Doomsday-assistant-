@@ -13,25 +13,103 @@ class HeroCaptureStorage(context: Context) {
     companion object {
         private const val PREFS_NAME = "DoomsdayArenaRoster"
         private const val KEY_ROSTER = "captured_heroes"
+        private const val KEY_ACTIVE_HERO_ID = "active_hero_id"
         private const val MAX_ROSTER_SIZE = 50
     }
 
+    /** Saves a profile capture and selects it as the target for the next Talent and Skills scans. */
+    fun saveProfile(hero: CapturedHero): Boolean {
+        val saved = saveHero(hero)
+        if (saved) setActiveHero(hero.heroId)
+        return saved
+    }
+
     fun saveHero(hero: CapturedHero): Boolean {
-        Log.d("DoomsdayCapture", "Saving hero to storage: ${hero.name}")
         val roster = getAllHeroes().toMutableList()
+        val old = roster.firstOrNull { it.heroId == hero.heroId }
         roster.removeAll { it.heroId == hero.heroId }
-        roster.add(hero)
-        while (roster.size > MAX_ROSTER_SIZE) {
-            roster.removeAt(0)
-        }
+        // A re-captured profile should update its base fields without discarding linked Talent/Skill scans.
+        val merged = hero.copy(
+            talent = if (hero.talent.captured) hero.talent else old?.talent ?: hero.talent,
+            capturedSkills = if (hero.capturedSkills.isNotEmpty()) hero.capturedSkills else old?.capturedSkills ?: emptyList(),
+            profileCaptured = true
+        )
+        roster.add(merged)
+        while (roster.size > MAX_ROSTER_SIZE) roster.removeAt(0)
         val success = saveRoster(roster)
-        Log.d("DoomsdayCapture", "Hero save status: $success. Roster size: ${roster.size}")
+        Log.d("DoomsdayCapture", "Saved profile ${hero.name}; roster size=${roster.size}")
         return success
+    }
+
+    fun setActiveHero(heroId: String) {
+        if (getAllHeroes().any { it.heroId == heroId }) {
+            prefs.edit().putString(KEY_ACTIVE_HERO_ID, heroId).apply()
+        }
+    }
+
+    fun getActiveHero(): CapturedHero? {
+        val heroId = prefs.getString(KEY_ACTIVE_HERO_ID, null) ?: return null
+        return getAllHeroes().firstOrNull { it.heroId == heroId }
+    }
+
+    fun saveTalentForActive(analysis: TalentScreenAnalyzer.TalentAnalysis): CapturedHero? {
+        val active = getActiveHero() ?: return null
+        val readableTrees = analysis.trees.filter { it.nodes.isNotEmpty() }
+        val treeSummary = if (readableTrees.isEmpty()) {
+            "Talent Tree captured. Its node levels are graphical on this game screen, so no false completion percentage was saved."
+        } else {
+            readableTrees.joinToString("; ") { tree ->
+                "${tree.name} ${(tree.completionPercent * 100).toInt()}%"
+            }
+        }
+        val next = analysis.recommendations.firstOrNull { it.contains("next", true) || it.contains("Spend", true) }
+            ?: analysis.recommendations.lastOrNull()
+            ?: "Capture a zoomed-in talent tree to choose the next node."
+        val updated = active.copy(
+            talent = CapturedTalentData(
+                captured = true,
+                pointsAvailable = analysis.pointsAvailable,
+                summary = treeSummary,
+                nextUpgrade = next
+            )
+        )
+        replaceHero(updated)
+        return updated
+    }
+
+    fun saveSkillForActive(analysis: SkillsScreenAnalyzer.SkillsAnalysis): CapturedHero? {
+        val active = getActiveHero() ?: return null
+        val savedSkill = CapturedSkillData(
+            name = analysis.skillName,
+            type = analysis.skillType,
+            currentLevel = analysis.currentLevel,
+            maxLevel = analysis.maxLevel,
+            fragmentsCurrent = analysis.fragments.current,
+            fragmentsNeeded = analysis.fragments.needed,
+            fragmentsOwned = analysis.fragments.owned,
+            nextUpgrade = analysis.recommendations.firstOrNull { it.contains("upgrade", true) || it.contains("fragments", true) }
+                ?: analysis.recommendations.lastOrNull()
+                ?: "Capture this skill again with the level and fragments visible."
+        )
+        val skills = active.capturedSkills.filterNot { it.name.equals(savedSkill.name, true) }.toMutableList()
+        skills.add(savedSkill)
+        val updated = active.copy(capturedSkills = skills)
+        replaceHero(updated)
+        return updated
+    }
+
+    private fun replaceHero(hero: CapturedHero) {
+        val roster = getAllHeroes().toMutableList()
+        val index = roster.indexOfFirst { it.heroId == hero.heroId }
+        if (index >= 0) roster[index] = hero else roster.add(hero)
+        saveRoster(roster)
     }
 
     fun removeHero(captureId: String) {
         val roster = getAllHeroes().filter { it.id != captureId }
         saveRoster(roster)
+        val activeId = prefs.getString(KEY_ACTIVE_HERO_ID, null)
+        if (roster.none { it.heroId == activeId }) prefs.edit().remove(KEY_ACTIVE_HERO_ID).apply()
     }
 
     fun getAllHeroes(): List<CapturedHero> {
@@ -39,107 +117,93 @@ class HeroCaptureStorage(context: Context) {
         return parseRoster(jsonStr).sortedByDescending { it.power }
     }
 
-    fun getHeroesByRole(role: HeroRole): List<CapturedHero> {
-        return getAllHeroes().filter { it.role == role }
-    }
-
+    fun getHeroesByRole(role: HeroRole): List<CapturedHero> = getAllHeroes().filter { it.role == role }
     fun getRosterSize(): Int = getAllHeroes().size
 
     fun clearRoster() {
-        prefs.edit().remove(KEY_ROSTER).commit()
+        prefs.edit().remove(KEY_ROSTER).remove(KEY_ACTIVE_HERO_ID).commit()
     }
 
-    fun hasHero(heroId: String): Boolean {
-        return getAllHeroes().any { it.heroId == heroId }
-    }
+    fun hasHero(heroId: String): Boolean = getAllHeroes().any { it.heroId == heroId }
 
     private fun saveRoster(roster: List<CapturedHero>): Boolean {
         val jsonArray = JSONArray()
-        roster.forEach { hero ->
-            jsonArray.put(heroToJson(hero))
-        }
+        roster.forEach { jsonArray.put(heroToJson(it)) }
         prefs.edit().putString(KEY_ROSTER, jsonArray.toString()).apply()
         return true
     }
 
     private fun parseRoster(jsonStr: String): List<CapturedHero> {
         val roster = mutableListOf<CapturedHero>()
-        if (jsonStr == "[]") return roster
         try {
             val jsonArray = JSONArray(jsonStr)
-            for (i in 0 until jsonArray.length()) {
-                val obj = jsonArray.getJSONObject(i)
-                try {
-                    roster.add(jsonToHero(obj))
-                } catch (e: Exception) {
-                    Log.e("DoomsdayCapture", "Failed to parse hero at index $i: ${e.message}")
-                }
+            for (index in 0 until jsonArray.length()) {
+                try { roster.add(jsonToHero(jsonArray.getJSONObject(index))) }
+                catch (error: Exception) { Log.e("DoomsdayCapture", "Failed to parse hero $index", error) }
             }
-        } catch (e: Exception) {
-            Log.e("DoomsdayCapture", "Failed to parse roster JSON: ${e.message}")
+        } catch (error: Exception) {
+            Log.e("DoomsdayCapture", "Failed to parse roster JSON", error)
         }
         return roster
     }
 
-    private fun heroToJson(hero: CapturedHero): JSONObject {
-        return JSONObject().apply {
-            put("id", hero.id)
-            put("heroId", hero.heroId)
-            put("name", hero.name)
-            put("rarity", hero.rarity.name)
-            put("role", hero.role.name)
-            put("faction", hero.faction.name)
-            put("level", hero.level)
-            put("stars", hero.stars)
-            put("power", hero.power)
-            put("attack", hero.stats.attack)
-            put("defense", hero.stats.defense)
-            put("hp", hero.stats.hp)
-            put("speed", hero.stats.speed)
-            put("critRate", hero.stats.critRate)
-            put("critDamage", hero.stats.critDamage)
-            put("skillLevels", JSONArray(hero.skillLevels))
-            put("capturedAt", hero.capturedAt)
-            put("isMaxed", hero.isMaxed)
-        }
+    private fun heroToJson(hero: CapturedHero): JSONObject = JSONObject().apply {
+        put("id", hero.id); put("heroId", hero.heroId); put("name", hero.name)
+        put("rarity", hero.rarity.name); put("role", hero.role.name); put("faction", hero.faction.name)
+        put("level", hero.level); put("stars", hero.stars); put("power", hero.power)
+        put("attack", hero.stats.attack); put("defense", hero.stats.defense); put("hp", hero.stats.hp)
+        put("speed", hero.stats.speed); put("critRate", hero.stats.critRate); put("critDamage", hero.stats.critDamage)
+        put("skillLevels", JSONArray(hero.skillLevels)); put("profileCaptured", hero.profileCaptured)
+        put("capturedAt", hero.capturedAt); put("isMaxed", hero.isMaxed)
+        put("talent", JSONObject().apply {
+            put("captured", hero.talent.captured); put("points", hero.talent.pointsAvailable)
+            put("summary", hero.talent.summary); put("next", hero.talent.nextUpgrade)
+        })
+        put("capturedSkills", JSONArray().apply {
+            hero.capturedSkills.forEach { skill -> put(JSONObject().apply {
+                put("name", skill.name); put("type", skill.type); put("current", skill.currentLevel); put("max", skill.maxLevel)
+                put("fragmentsCurrent", skill.fragmentsCurrent); put("fragmentsNeeded", skill.fragmentsNeeded)
+                put("fragmentsOwned", skill.fragmentsOwned); put("next", skill.nextUpgrade)
+            }) }
+        })
     }
 
     private fun jsonToHero(obj: JSONObject): CapturedHero {
-        val skillArray = obj.getJSONArray("skillLevels")
-        val skillLevels = mutableListOf<Int>()
-        for (i in 0 until skillArray.length()) {
-            skillLevels.add(skillArray.getInt(i))
-        }
-
+        val skillLevels = obj.optJSONArray("skillLevels")?.let { array ->
+            List(array.length()) { index -> array.optInt(index) }
+        } ?: emptyList()
+        val talentJson = obj.optJSONObject("talent")
+        val talent = CapturedTalentData(
+            captured = talentJson?.optBoolean("captured", false) ?: false,
+            pointsAvailable = talentJson?.optInt("points", 0) ?: 0,
+            summary = talentJson?.optString("summary", "Talent tree not captured yet.") ?: "Talent tree not captured yet.",
+            nextUpgrade = talentJson?.optString("next", "Open this hero's Talent Tree and tap the capture button.")
+                ?: "Open this hero's Talent Tree and tap the capture button."
+        )
+        val skillData = obj.optJSONArray("capturedSkills")?.let { array ->
+            List(array.length()) { index ->
+                val skill = array.getJSONObject(index)
+                CapturedSkillData(
+                    name = skill.optString("name", "Unknown skill"), type = skill.optString("type", "Unknown"),
+                    currentLevel = skill.optInt("current", 0), maxLevel = skill.optInt("max", 0),
+                    fragmentsCurrent = skill.optInt("fragmentsCurrent", 0), fragmentsNeeded = skill.optInt("fragmentsNeeded", 0),
+                    fragmentsOwned = skill.optInt("fragmentsOwned", 0), nextUpgrade = skill.optString("next", "Capture this skill again.")
+                )
+            }
+        } ?: emptyList()
         return CapturedHero(
-            id = obj.getString("id"),
-            heroId = obj.getString("heroId"),
-            name = obj.getString("name"),
-            rarity = safeValueOf(obj.getString("rarity"), HeroRarity.COMMON),
-            role = safeValueOf(obj.getString("role"), HeroRole.DAMAGE),
-            faction = safeValueOf(obj.getString("faction"), Faction.SURVIVORS),
-            level = obj.getInt("level"),
-            stars = obj.getInt("stars"),
-            power = obj.getLong("power"),
-            stats = HeroStats(
-                attack = obj.getInt("attack"),
-                defense = obj.getInt("defense"),
-                hp = obj.getInt("hp"),
-                speed = obj.getInt("speed"),
-                critRate = obj.getDouble("critRate").toFloat(),
-                critDamage = obj.getDouble("critDamage").toFloat()
-            ),
-            skillLevels = skillLevels,
-            capturedAt = obj.getLong("capturedAt"),
-            isMaxed = obj.optBoolean("isMaxed", false)
+            id = obj.getString("id"), heroId = obj.getString("heroId"), name = obj.getString("name"),
+            rarity = safeValueOf(obj.optString("rarity"), HeroRarity.COMMON),
+            role = safeValueOf(obj.optString("role"), HeroRole.DAMAGE),
+            faction = safeValueOf(obj.optString("faction"), Faction.SURVIVORS),
+            level = obj.optInt("level", 0), stars = obj.optInt("stars", 0), power = obj.optLong("power", 0),
+            stats = HeroStats(obj.optInt("attack", 0), obj.optInt("defense", 0), obj.optInt("hp", 0), obj.optInt("speed", 0), obj.optDouble("critRate", 0.0).toFloat(), obj.optDouble("critDamage", 0.0).toFloat()),
+            skillLevels = skillLevels, profileCaptured = obj.optBoolean("profileCaptured", true), talent = talent,
+            capturedSkills = skillData, capturedAt = obj.optLong("capturedAt", System.currentTimeMillis()), isMaxed = obj.optBoolean("isMaxed", false)
         )
     }
 
-    private inline fun <reified T : Enum<T>> safeValueOf(value: String, default: T): T {
-        return try {
-            java.lang.Enum.valueOf(T::class.java, value.uppercase())
-        } catch (e: Exception) {
-            default
-        }
-    }
+    private inline fun <reified T : Enum<T>> safeValueOf(value: String, default: T): T = try {
+        java.lang.Enum.valueOf(T::class.java, value.uppercase())
+    } catch (_: Exception) { default }
 }

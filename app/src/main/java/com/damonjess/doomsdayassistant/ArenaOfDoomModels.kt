@@ -1,5 +1,23 @@
 package com.damonjess.doomsdayassistant
 
+data class CapturedTalentData(
+    val captured: Boolean = false,
+    val pointsAvailable: Int = 0,
+    val summary: String = "Talent tree not captured yet.",
+    val nextUpgrade: String = "Open this hero's Talent Tree and tap the capture button."
+)
+
+data class CapturedSkillData(
+    val name: String,
+    val type: String,
+    val currentLevel: Int,
+    val maxLevel: Int,
+    val fragmentsCurrent: Int,
+    val fragmentsNeeded: Int,
+    val fragmentsOwned: Int,
+    val nextUpgrade: String
+)
+
 data class CapturedHero(
     val id: String,
     val heroId: String,
@@ -12,6 +30,9 @@ data class CapturedHero(
     val power: Long,
     val stats: HeroStats,
     val skillLevels: List<Int>,
+    val profileCaptured: Boolean = true,
+    val talent: CapturedTalentData = CapturedTalentData(),
+    val capturedSkills: List<CapturedSkillData> = emptyList(),
     val capturedAt: Long = System.currentTimeMillis(),
     val isMaxed: Boolean = false
 ) {
@@ -38,6 +59,12 @@ data class CapturedHero(
         return score
     }
 
+    fun captureStatus(): String = buildList {
+        add("Profile")
+        if (talent.captured) add("Talent")
+        if (capturedSkills.isNotEmpty()) add("Skills ${capturedSkills.size}")
+    }.joinToString(" • ")
+
     fun displayString(): String {
         val rarityEmoji = when (rarity) {
             HeroRarity.LEGENDARY -> "🟠"
@@ -45,7 +72,7 @@ data class CapturedHero(
             HeroRarity.RARE -> "🔵"
             else -> "⚪"
         }
-        val powerStr = power.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")
+        val powerStr = if (power > 0) power.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,") else "Power pending"
         return "$rarityEmoji $name | Lv$level | ${stars}★ | $powerStr"
     }
 }
@@ -61,26 +88,14 @@ data class ArenaTeam(
     val coverageScore: Double,
     val pairScore: Double
 ) {
-    fun allHeroes(): List<CapturedHero> {
-        return listOf(tile1, tile2, tile3, tile4, tile5)
-            .flatMap { it.heroes }
-    }
+    fun allHeroes(): List<CapturedHero> = listOf(tile1, tile2, tile3, tile4, tile5).flatMap { it.heroes }
 
     fun bestPair(): Pair<CapturedHero, CapturedHero>? {
         val heroes = allHeroes()
         if (heroes.size < 2) return null
-        var bestScore = -1.0
-        var bestPair: Pair<CapturedHero, CapturedHero>? = null
-        for (i in heroes.indices) {
-            for (j in i + 1 until heroes.size) {
-                val score = PairingEngine.calculatePairScore(heroes[i], heroes[j])
-                if (score > bestScore) {
-                    bestScore = score
-                    bestPair = Pair(heroes[i], heroes[j])
-                }
-            }
-        }
-        return bestPair
+        return heroes.indices.flatMap { first ->
+            (first + 1 until heroes.size).map { second -> heroes[first] to heroes[second] }
+        }.maxByOrNull { (first, second) -> PairingEngine.calculatePairScore(first, second) }
     }
 }
 
@@ -89,9 +104,7 @@ data class TileAssignment(
     val heroes: List<CapturedHero>,
     val isPaired: Boolean = heroes.size == 2
 ) {
-    init {
-        require(heroes.size in 1..2) { "Tile must have 1 or 2 heroes" }
-    }
+    init { require(heroes.size in 1..2) { "Tile must have 1 or 2 heroes" } }
     fun tilePower(): Long = heroes.sumOf { it.power }
     fun tileScore(): Double = heroes.sumOf { it.combatScore() }
 }

@@ -51,7 +51,13 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        // Android can restart a sticky foreground service with a null intent after a process crash.
+        // A media-projection FGS cannot be recreated without a fresh user-approved projection token.
+        if (intent == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent.action == ACTION_STOP) {
             stopMe()
             return START_NOT_STICKY
         }
@@ -96,7 +102,7 @@ class ScreenCaptureService : Service() {
 
         if (intent?.action == ACTION_CAPTURE) {
             if (captureInProgress) {
-                toast("Still reading the previous hero — wait for the saved message")
+                status("Still reading the previous page — please wait")
                 return START_STICKY
             }
             captureInProgress = true
@@ -110,89 +116,79 @@ class ScreenCaptureService : Service() {
                     val bitmap = captureScreenWithRetry()
                     if (bitmap != null) {
                         Log.d("DoomsdayCapture", "Bitmap captured: ${bitmap.width}x${bitmap.height}")
+                        status("Reading page…")
                         
-                        // The supplied game layout has a complete hero profile on one screen. Make the
-                        // ordinary tap useful: when that profile is confidently recognised, save it immediately.
-                        // Non-hero pages still open their appropriate advice overlay.
+                        // One small capture button supports a staged collection workflow:
+                        // Profile first (selects the hero), then Talent Tree and each Skills page.
+                        // Results are written to storage and confirmed by toast, leaving the game visible.
                         val stats = StatsExtractor(bitmap).extract()
                         val detectedHero = HeroDatabase.findHeroByName(stats.detectedHeroName)
-                        val heroWasSaved = detectedHero != null && stats.hasUsefulStats() &&
-                            saveCapturedHero(detectedHero, stats)
+                        val profileSaved = detectedHero != null && stats.level > 0 && saveCapturedHero(detectedHero, stats)
 
-                        if (heroWasSaved) {
-                            mainHandler.post {
-                                toast("${detectedHero!!.name} saved to Arena roster (${storage.getRosterSize()} heroes)")
-                            }
-                        } else if (mode == MODE_SAVE_ARENA) {
-                            // A long press remains a deliberate manual-confirmation path when OCR cannot safely
-                            // identify the profile. It no longer looks like a failed tap.
-                            mainHandler.post {
-                                toast("Hero details need confirmation")
-                                val overlayIntent = Intent(this@ScreenCaptureService, HeroPickerOverlay::class.java).apply {
-                                    putExtra("level", stats.level)
-                                    putExtra("power", stats.power)
-                                    putExtra("stars", stats.stars)
-                                    putExtra("skills", stats.skillLevels.toIntArray())
-                                    putExtra("dmg", stats.dmg)
-                                    putExtra("hp", stats.hp)
-                                    putExtra("def", stats.def)
-                                    putExtra("squad", stats.squad)
-                                    putExtra("detected_hero_name", stats.detectedHeroName)
-                                }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                    startForegroundService(overlayIntent)
-                                } else {
-                                    startService(overlayIntent)
-                                }
-                            }
+                        if (profileSaved) {
+                            status("Saved ${detectedHero!!.name} profile — capture Talent Tree next")
                         } else {
-                            val dispatcher = AnalysisDispatcher(this@ScreenCaptureService)
-                            val result = dispatcher.analyze(bitmap)
-                            mainHandler.post {
-                                val overlayIntent = Intent(this@ScreenCaptureService, ResultsOverlayService::class.java).apply {
-                                    putExtra("screen_type", result.screenType.name)
-                                    putExtra("title", result.title)
-                                    putExtra("priority_score", result.priorityScore)
-                                    putStringArrayListExtra("sections_headers", ArrayList(result.sections.map { it.header }))
-                                    val itemsList = result.sections.map { it.items.joinToString("\n") }
-                                    putStringArrayListExtra("sections_items", ArrayList(itemsList))
+                            val detectedScreen = ScreenTypeDetector().detectScreen(bitmap)
+                            when (detectedScreen.screenType) {
+                                ScreenType.TALENT_TREE -> {
+                                    val savedHero = storage.saveTalentForActive(
+                                        TalentScreenAnalyzer().analyze(bitmap, detectedScreen.rawText)
+                                    )
+                                    status(if (savedHero != null) {
+                                        "Saved ${savedHero.name} Talent Tree — open Skills next"
+                                    } else {
+                                        "Capture this hero Profile first"
+                                    })
                                 }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                    startForegroundService(overlayIntent)
+                                ScreenType.SKILLS_DETAIL -> {
+                                    val savedHero = storage.saveSkillForActive(
+                                        SkillsScreenAnalyzer().analyze(bitmap, detectedScreen.rawText)
+                                    )
+                                    status(if (savedHero != null) {
+                                        "Saved ${savedHero.name} skill — capture another or open Arena"
+                                    } else {
+                                        "Capture this hero Profile first"
+                                    })
+                                }
+                                else -> if (mode == MODE_SAVE_ARENA) {
+                                    mainHandler.post {
+                                        toast("Hero details need confirmation")
+                                        val overlayIntent = Intent(this@ScreenCaptureService, HeroPickerOverlay::class.java).apply {
+                                            putExtra("level", stats.level)
+                                            putExtra("power", stats.power)
+                                            putExtra("stars", stats.stars)
+                                            putExtra("skills", stats.skillLevels.toIntArray())
+                                            putExtra("dmg", stats.dmg)
+                                            putExtra("hp", stats.hp)
+                                            putExtra("def", stats.def)
+                                            putExtra("squad", stats.squad)
+                                            putExtra("detected_hero_name", stats.detectedHeroName)
+                                        }
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(overlayIntent) else startService(overlayIntent)
+                                    }
                                 } else {
-                                    startService(overlayIntent)
+                                    status("Open a Hero Profile, Talent Tree, or Skills page first")
                                 }
                             }
                         }
                     } else {
                         Log.e("DoomsdayCapture", "Bitmap capture failed")
-                        toast("❌ Failed to capture screen")
+                        status("Capture failed — tap the button again")
                     }
                 } catch (e: Exception) {
                     Log.e("DoomsdayCapture", "Capture error", e)
-                    toast("❌ Error: ${e.message}")
+                    status("Capture error — button remains ready")
                 } finally {
                     captureInProgress = false
                     worker.quitSafely()
-                    // A capture result overlay, an OCR failure, or a projection interruption must never
-                    // leave the game without its capture control. The floating service safely ignores
-                    // this request when the user intentionally stopped the assistant.
-                    mainHandler.post {
-                        val restoreIntent = Intent(this@ScreenCaptureService, FloatingButtonService::class.java).apply {
-                            action = FloatingButtonService.ACTION_RESTORE
-                            putExtra(FloatingButtonService.EXTRA_CAPTURE_FINISHED, true)
-                        }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            startForegroundService(restoreIntent)
-                        } else {
-                            startService(restoreIntent)
-                        }
-                    }
+                    // Clear the original button's busy state directly. Do not restart the overlay
+                    // service here: a service restart can produce a second WindowManager overlay.
+                    FloatingButtonService.notifyCaptureFinished()
                 }
             }
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun initProjection() {
@@ -274,6 +270,12 @@ class ScreenCaptureService : Service() {
 
 
     private fun saveCapturedHero(hero: Hero, stats: StatsExtractor.GameStats): Boolean {
+        // Reject individual malformed values rather than allowing OCR artefacts such as Power 60
+        // or DEF 4 to affect Arena scoring and in-app upgrade advice.
+        val trustedPower = stats.power.takeIf { it >= 10_000 } ?: 0L
+        val trustedDamage = stats.dmg.takeIf { it >= 100 } ?: 0
+        val trustedHp = stats.hp.takeIf { it >= 1_000 } ?: 0
+        val trustedDefense = stats.def.takeIf { it >= 100 } ?: 0
         val captured = CapturedHero(
             id = UUID.randomUUID().toString(),
             heroId = hero.id,
@@ -283,11 +285,11 @@ class ScreenCaptureService : Service() {
             faction = hero.faction,
             level = stats.level,
             stars = stats.stars,
-            power = stats.power,
+            power = trustedPower,
             stats = HeroStats(
-                attack = stats.dmg,
-                defense = stats.def,
-                hp = stats.hp,
+                attack = trustedDamage,
+                defense = trustedDefense,
+                hp = trustedHp,
                 speed = hero.baseStats.speed,
                 critRate = hero.baseStats.critRate,
                 critDamage = hero.baseStats.critDamage
@@ -295,7 +297,7 @@ class ScreenCaptureService : Service() {
             skillLevels = stats.skillLevels,
             isMaxed = false
         )
-        return storage.saveHero(captured)
+        return storage.saveProfile(captured)
     }
 
     private fun buildNotification(): Notification {
@@ -331,6 +333,14 @@ class ScreenCaptureService : Service() {
             stopForeground(true)
         }
         stopSelf()
+    }
+
+    private fun status(message: String) {
+        try {
+            CaptureStatusOverlayService.show(this, message)
+        } catch (_: Exception) {
+            toast(message)
+        }
     }
 
     private fun toast(message: String) {

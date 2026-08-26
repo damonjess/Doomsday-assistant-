@@ -69,7 +69,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="How to use:\n\n1. Grant overlay permission\n2. Start the assistant\n3. Open Doomsday: Last Survivors\n4. Open a hero profile\n5. TAP the floating button to save that hero\n6. Wait for the ‘saved to Arena roster’ message\n7. Long-press only if the app asks you to confirm a hero\n8. Repeat, then tap ‘Arena of Doom’ to build teams"
+        android:text="Capture sequence:\n\n1. Grant overlay permission and Start Assistant\n2. Open one hero Profile and tap the button\n3. Open that hero’s Talent Tree and tap the button\n4. Open each Skill you want analysed and tap the button\n5. Repeat for your roster\n6. Open Arena of Doom to see the best pair\n7. Tap a saved hero card for skill and talent advice"
         android:textSize="12sp"
         android:textColor="#888888"
         android:layout_marginTop="8dp"

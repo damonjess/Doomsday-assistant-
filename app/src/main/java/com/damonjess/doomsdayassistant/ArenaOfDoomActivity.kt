@@ -38,7 +38,14 @@ class ArenaOfDoomActivity : AppCompatActivity() {
         resultContainer = findViewById(R.id.result_container)
 
         storage = HeroCaptureStorage(this)
-        adapter = CapturedHeroAdapter { hero -> removeHero(hero) }
+        adapter = CapturedHeroAdapter(
+            onRemove = { hero -> removeHero(hero) },
+            onOpen = { hero ->
+                startActivity(android.content.Intent(this, HeroAnalysisActivity::class.java).apply {
+                    putExtra(HeroAnalysisActivity.EXTRA_HERO_ID, hero.heroId)
+                })
+            }
+        )
         rosterRecycler.layoutManager = LinearLayoutManager(this)
         rosterRecycler.adapter = adapter
 
@@ -159,8 +166,10 @@ class ArenaOfDoomActivity : AppCompatActivity() {
     }
 }
 
-class CapturedHeroAdapter(private val onRemove: (CapturedHero) -> Unit) :
-    RecyclerView.Adapter<CapturedHeroAdapter.ViewHolder>() {
+class CapturedHeroAdapter(
+    private val onRemove: (CapturedHero) -> Unit,
+    private val onOpen: (CapturedHero) -> Unit
+) : RecyclerView.Adapter<CapturedHeroAdapter.ViewHolder>() {
 
     private var heroes: List<CapturedHero> = emptyList()
 
@@ -177,12 +186,13 @@ class CapturedHeroAdapter(private val onRemove: (CapturedHero) -> Unit) :
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val hero = heroes[position]
         holder.name.text = hero.name
-        holder.info.text = "${hero.role} | ${hero.faction} | Lv${hero.level} | ${hero.stars}★"
+        holder.info.text = "${hero.role} | ${hero.faction} | Lv${hero.level} | ${hero.stars}★\n${hero.captureStatus()} — tap for analysis"
         holder.power.text = if (hero.power > 0) {
             "⚡ ${hero.power.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")}" 
         } else {
             "⚡ Power not read — re-capture for stat weighting"
         }
+        holder.itemView.setOnClickListener { onOpen(hero) }
         holder.remove.setOnClickListener { onRemove(hero) }
     }
 
