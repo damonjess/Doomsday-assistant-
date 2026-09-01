@@ -8,12 +8,22 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.util.Log
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class StatsExtractor(private val bitmap: Bitmap) {
+
+    companion object {
+        /** Pure parser for one pre-cropped Profile stat cell; safe for unit tests without ML Kit. */
+        internal fun valueFromCrop(text: String, minimum: Int, maximum: Int): Int? =
+            Regex("""\d[\d, .]*""").findAll(text)
+                .mapNotNull { it.value.filter(Char::isDigit).toLongOrNull() }
+                .firstOrNull { it in minimum.toLong()..maximum.toLong() }
+                ?.toInt()
+    }
 
     data class GameStats(
         val level: Int,
@@ -24,7 +34,12 @@ class StatsExtractor(private val bitmap: Bitmap) {
         val hp: Int,
         val def: Int,
         val squad: Int,
-        val detectedHeroName: String = ""
+        /** Profile name read directly from the game UI, independent of the optional catalogue. */
+        val detectedHeroName: String = "",
+        /** Visible squad category such as Infantry Squad, Rider Squad, or Hunter Squad. */
+        val squadType: String = "",
+        /** Visible profile tags such as General, Support, Siege, or Cooperation. */
+        val profileTags: List<String> = emptyList()
     ) {
         /** Only use a profile for stat-weighted analysis when the labelled value row is plausible. */
         fun hasUsefulStats(): Boolean = level > 0 && (
@@ -39,16 +54,27 @@ class StatsExtractor(private val bitmap: Bitmap) {
         val regions = extractor.getHeroProfileRegions()
         fun regionText(name: String) = ocr(extractor.crop(regions.first { it.name == name }))
 
-        val fullText = ocr(bitmap)
+        val structuredText = readVisionText(bitmap)
+        val fullText = structuredText?.text ?: ocr(bitmap)
+        val layoutValues = structuredText?.let { ProfileLayoutReader.read(it, bitmap.width, bitmap.height) }
         val nameText = regionText("hero_name")
         val levelText = regionText("level_exp")
         val powerText = regionText("power_score")
+        val classText = regionText("hero_class")
         val skillsText = regionText("skill_icons")
         val statsText = regionText("stats_block")
+        val dmgValueText = regionText("dmg_value")
+        val hpValueText = regionText("hp_value")
+        val defValueText = regionText("def_value")
+        val squadValueText = regionText("squad_value")
         val starsBitmap = extractor.crop(regions.first { it.name == "stars" })
         val starsText = ocr(starsBitmap)
 
-        val hero = HeroDatabase.findHeroByName(nameText) ?: HeroDatabase.findHeroByName(fullText)
+        // Prefer the full right-side header read (e.g., "Peter Karelin"); the old crop can
+        // truncate a multi-word name when the capture surface is scaled differently.
+        val visibleName = GenericHeroResolver.visibleNameFromPanel(layoutValues?.name ?: nameText)
+        val profileTags = extractProfileTags(classText)
+        val squadType = profileTags.firstOrNull { it.endsWith("Squad", ignoreCase = true) }.orEmpty()
         val skillPairs = CaptureParsing.parseFractionPairs(skillsText)
             .filter { (_, max) -> max in 1..10 }
             .take(5)
@@ -58,20 +84,51 @@ class StatsExtractor(private val bitmap: Bitmap) {
             CaptureParsing.parseSkillLevels(skillsText)
         }
 
+        val profileLevel = layoutValues?.level
+            ?: CaptureParsing.parseProfileLevelBadge(levelText).takeIf { it > 0 }
+            // Full-screen fallback stays strict: it requires an explicit LV or Level label, unlike
+            // the dedicated badge crop where a standalone 1–3 digit number is valid.
+            ?: CaptureParsing.parseLevel(fullText)
+
         return GameStats(
-            level = CaptureParsing.parseLevel(levelText),
-            // The gold Might value is deliberately parsed only from its own crop; the full screen
-            // also contains EXP and portrait levels that can otherwise win a "largest number" match.
-            power = plausibleNumbers(powerText, 10_000L, 1_000_000_000L).maxOrNull() ?: 0L,
+            level = profileLevel,
+            // The gold Might value is read from its own crop first. If that crop misses on the
+            // illustrated background, fall back only to an explicitly labelled full-screen value;
+            // never choose the largest number because EXP would win that comparison.
+            power = plausibleNumbers(powerText, 10_000L, 1_000_000_000L).maxOrNull()
+                ?: CaptureParsing.parseLabeledNumber(fullText, "power", "might").toLong().takeIf { it > 0 }
+                ?: 0L,
             stars = CaptureParsing.parseStars("$starsText\n$nameText")
                 .takeIf { it > 0 } ?: estimateGoldStars(starsBitmap),
             skillLevels = skills,
-            dmg = labelledValue(statsText, listOf("dmg", "damage", "atk", "attack"), 100, 10_000_000),
-            hp = labelledValue(statsText, listOf("hp", "health"), 1_000, 100_000_000),
-            def = labelledValue(statsText, listOf("def", "defense"), 100, 10_000_000),
-            squad = labelledValue(statsText, listOf("squad", "troops"), 1_000, 10_000_000),
-            detectedHeroName = hero?.name.orEmpty()
+            // Prefer the tight labelled rows; use a labelled full-screen fallback only when the
+            // right-side crop misses due to a device scale or an overlay edge.
+            dmg = layoutValues?.dmg ?: valueFromCrop(dmgValueText, 100, 10_000_000)
+                ?: labelledValue(statsText, listOf("dmg", "damage", "atk", "attack"), 100, 10_000_000).takeIf { it > 0 }
+                ?: labelledValue(fullText, listOf("dmg", "damage", "atk", "attack"), 100, 10_000_000),
+            hp = layoutValues?.hp ?: valueFromCrop(hpValueText, 1_000, 100_000_000)
+                ?: labelledValue(statsText, listOf("hp", "health"), 1_000, 100_000_000).takeIf { it > 0 }
+                ?: labelledValue(fullText, listOf("hp", "health"), 1_000, 100_000_000),
+            def = layoutValues?.def ?: valueFromCrop(defValueText, 100, 10_000_000)
+                ?: labelledValue(statsText, listOf("def", "defense"), 100, 10_000_000).takeIf { it > 0 }
+                ?: labelledValue(fullText, listOf("def", "defense"), 100, 10_000_000),
+            squad = layoutValues?.squad ?: valueFromCrop(squadValueText, 1_000, 10_000_000)
+                ?: labelledValue(statsText, listOf("squad", "troops"), 1_000, 10_000_000).takeIf { it > 0 }
+                ?: labelledValue(fullText, listOf("squad", "troops"), 1_000, 10_000_000),
+            // A UI-visible name is the only permitted stored identity. Never substitute a legacy
+            // catalogue match when this field is blank: it can attach a genuine hero to a wrong record.
+            detectedHeroName = visibleName,
+            squadType = squadType,
+            profileTags = profileTags
         )
+    }
+
+    private fun extractProfileTags(text: String): List<String> {
+        val knownTags = listOf(
+            "Infantry Squad", "Rider Squad", "Hunter Squad", "General", "Leader",
+            "Cooperation", "Siege", "Support", "Damage", "Control", "Skills"
+        )
+        return knownTags.filter { tag -> text.contains(tag, ignoreCase = true) }
     }
 
     private fun labelledValue(text: String, labels: List<String>, minimum: Int, maximum: Int): Int {
@@ -96,11 +153,14 @@ class StatsExtractor(private val bitmap: Bitmap) {
         var components = 0
 
         fun isGold(x: Int, y: Int): Boolean {
-            val color = bitmap.getPixel(x, y)
-            val red = Color.red(color)
-            val green = Color.green(color)
-            val blue = Color.blue(color)
-            return red >= 150 && green >= 95 && green <= 210 && blue <= 100 && red > blue * 2
+            val hsv = FloatArray(3)
+            Color.colorToHSV(bitmap.getPixel(x, y), hsv)
+            val hue = hsv[0]
+            val saturation = hsv[1]
+            val value = hsv[2]
+            // Gold star icons retain their yellow hue across anti-aliasing, compression, and the
+            // game background better than a fixed RGB range.
+            return hue in 35f..55f && saturation > 0.45f && value > 0.55f
         }
 
         for (y in 0 until height step 2) {
@@ -127,7 +187,8 @@ class StatsExtractor(private val bitmap: Bitmap) {
                         }
                     }
                 }
-                if (pixels >= 20) components++
+                // JPEG scaling can leave each icon as a smaller detected component.
+                if (pixels >= 12) components++
             }
         }
         return components.coerceIn(0, 12)
@@ -155,6 +216,16 @@ class StatsExtractor(private val bitmap: Bitmap) {
         return listOf(original, readText(enlarged), readText(contrasted))
             .filter { it.isNotBlank() }
             .joinToString("\n")
+    }
+
+    private fun readVisionText(imageBitmap: Bitmap): Text? {
+        var result: Text? = null
+        val latch = CountDownLatch(1)
+        recognizer.process(InputImage.fromBitmap(imageBitmap, 0))
+            .addOnSuccessListener { result = it; latch.countDown() }
+            .addOnFailureListener { error -> Log.e("DoomsdayCapture", "Structured OCR failed", error); latch.countDown() }
+        latch.await(5, TimeUnit.SECONDS)
+        return result
     }
 
     private fun readText(imageBitmap: Bitmap): String {

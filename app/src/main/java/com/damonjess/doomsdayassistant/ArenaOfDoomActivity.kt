@@ -64,12 +64,13 @@ class ArenaOfDoomActivity : AppCompatActivity() {
 
     private fun refreshRoster() {
         val heroes = storage.getAllHeroes()
-        rosterCount.text = "Roster: ${heroes.size}/50"
+        val reviewed = heroes.filter { it.profileVerified }
+        rosterCount.text = "Reviewed: ${reviewed.size} | Total: ${heroes.size}/50"
         adapter.submitList(heroes)
         emptyState.visibility = if (heroes.isEmpty()) View.VISIBLE else View.GONE
         rosterRecycler.visibility = if (heroes.isEmpty()) View.GONE else View.VISIBLE
-        optimizeButton.isEnabled = heroes.size >= 2
-        optimizeButton.alpha = if (heroes.size >= 2) 1f else 0.55f
+        optimizeButton.isEnabled = reviewed.size >= 2
+        optimizeButton.alpha = if (reviewed.size >= 2) 1f else 0.55f
         if (heroes.isEmpty()) resultContainer.visibility = View.GONE
     }
 
@@ -79,9 +80,9 @@ class ArenaOfDoomActivity : AppCompatActivity() {
     }
 
     private fun runOptimization() {
-        val roster = storage.getAllHeroes()
+        val roster = storage.getReviewedHeroes()
         if (roster.size < 2) {
-            showMessage("Capture at least two heroes before comparing pairs.")
+            showMessage("Review and save at least two hero Profiles before comparing Arena pairs.")
             return
         }
 
@@ -97,29 +98,45 @@ class ArenaOfDoomActivity : AppCompatActivity() {
             resultContainer.removeAllViews()
             addResultHeader("BEST ARENA PAIR")
             addResultText("${pair.first.name} + ${pair.second.name}")
+            val sharedRow = if (pair.first.role == HeroRole.TANK || pair.first.role == HeroRole.CONTROL ||
+                pair.second.role == HeroRole.TANK || pair.second.role == HeroRole.CONTROL) {
+                "FRONT ROW"
+            } else {
+                "BACK ROW"
+            }
+            addResultText("PLACEMENT: $sharedRow — keep both paired heroes together")
             addResultText("Pair score: ${pair.score.toInt()}/100")
             addResultText(pair.explanation)
             pair.dataNotice?.let { addResultText("Data note: $it") }
 
-            // The pair answer is already visible above. The five-tile optimiser is an enhancement,
-            // so it is contained here rather than being allowed to close or restart this activity.
             val result = ArenaOfDoomOptimizer().optimize(roster)
-            if (result.topTeams.isEmpty()) {
-                addResultHeader("5-TILE TEAM")
-                addResultText("A five-hero team needs a tank or support plus a damage hero. Your best pair above is still valid.")
+            if (roster.size == 2) {
+                addResultHeader("PAIR ROW PLACEMENT")
+                val formation = result.formation
+                if (formation != null && formation.frontRow.size == 2) {
+                    addResultText("Place BOTH paired heroes in the FRONT row: ${formation.frontRow.joinToString(" + ") { it.name }}")
+                } else if (formation != null && formation.backRow.size == 2) {
+                    addResultText("Place BOTH paired heroes in the BACK row: ${formation.backRow.joinToString(" + ") { it.name }}")
+                }
+                formation?.rationale?.let { addResultText(it) }
+                addResultText("Add more heroes for a larger formation; paired heroes will remain together in one row.")
+            } else if (result.topTeams.isEmpty()) {
+                addResultHeader("FORMATION ADVICE")
+                addResultText("Your best pair is shown above. Add more heroes for a larger formation; every paired tile remains together in one row.")
             } else {
                 val bestTeam = result.bestOverallTeam
-                addResultHeader("BEST 5-TILE TEAM")
+                addResultHeader("BEST ARENA FORMATION")
                 addResultText(
                     "Score: ${bestTeam.teamScore.toInt()}/100 | " +
                         "Synergy: ${bestTeam.synergyScore.toInt()} | Coverage: ${bestTeam.coverageScore.toInt()}"
                 )
-                listOf(bestTeam.tile1, bestTeam.tile2, bestTeam.tile3, bestTeam.tile4, bestTeam.tile5)
-                    .filter { tile -> tile.heroes.isNotEmpty() && tile.heroes.none { it.id.isBlank() } }
-                    .forEachIndexed { index, tile ->
-                        val heroes = tile.heroes.joinToString(" + ") { it.name }
-                        addResultText("Tile ${index + 1}: $heroes${if (tile.isPaired) " (pair)" else ""}")
-                    }
+                result.formation?.let { formation ->
+                    addResultHeader("FRONT ROW")
+                    addResultText(formation.frontRow.joinToString("  •  ") { hero -> "${hero.name} (${hero.role})" })
+                    addResultHeader("BACK ROW")
+                    addResultText(formation.backRow.joinToString("  •  ") { hero -> "${hero.name} (${hero.role})" })
+                    addResultText(formation.rationale)
+                }
             }
 
             addResultHeader("ROSTER COVERAGE")
@@ -186,11 +203,13 @@ class CapturedHeroAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val hero = heroes[position]
         holder.name.text = hero.name
+        val squadLabel = hero.squadType.takeIf { it.isNotBlank() } ?: "Squad"
         holder.info.text = "${hero.role} | ${hero.faction} | Lv${hero.level} | ${hero.stars}★\n${hero.captureStatus()} — tap for analysis"
-        holder.power.text = if (hero.power > 0) {
-            "⚡ ${hero.power.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")}" 
-        } else {
-            "⚡ Power not read — re-capture for stat weighting"
+        holder.power.text = when {
+            hero.power > 0 -> "⚡ Might: ${hero.power.toString().replace(Regex("""(\d)(?=(\d{3})+$)"""), "$1,")}" 
+            hero.stats.attack > 0 || hero.stats.hp > 0 || hero.stats.defense > 0 ->
+                "⚔ DMG ${hero.stats.attack}  •  HP ${hero.stats.hp}  •  DEF ${hero.stats.defense}  •  $squadLabel ${hero.squad}"
+            else -> "⚡ Combat details not read — re-capture the Profile panel"
         }
         holder.itemView.setOnClickListener { onOpen(hero) }
         holder.remove.setOnClickListener { onRemove(hero) }

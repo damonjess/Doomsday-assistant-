@@ -43,8 +43,22 @@ class SkillsScreenAnalyzer {
     }
 
     private fun extractSkillName(text: String): String {
-        val ignored = setOf("skill", "active skill", "passive skill", "hero skill info", "upgrade preview", "level up", "exchange")
-        return CaptureParsing.firstMeaningfulLine(text, ignored).ifBlank { "Unknown skill" }
+        // On the supplied screen the top crop also contains controls such as "Skills Reset",
+        // Battle, and Adventure.  Never save one of those labels as the captured skill name.
+        val ignored = setOf(
+            "skill", "skills reset", "active skill", "passive skill", "hero skill info",
+            "upgrade preview", "level up", "exchange", "battle", "adventure", "owned"
+        )
+        return text.lineSequence()
+            .map { it.trim() }
+            .firstOrNull { line ->
+                val normalised = CaptureParsing.normalise(line)
+                line.length >= 3 &&
+                    line.any(Char::isLetter) &&
+                    ignored.none { ignoredLabel -> normalised == CaptureParsing.normalise(ignoredLabel) }
+            }
+            .orEmpty()
+            .ifBlank { "Unknown skill" }
     }
 
     private fun extractSkillType(text: String): String = when {
@@ -62,11 +76,15 @@ class SkillsScreenAnalyzer {
             .find(text)
         val current = labeled?.groupValues?.getOrNull(1)?.toIntOrNull()
         val maximum = labeled?.groupValues?.getOrNull(2)?.toIntOrNull()
-        return if (current != null && maximum != null && current in 0..10 && maximum in current..10) {
-            current to maximum
-        } else {
-            0 to 0
+        if (current != null && maximum != null && current in 0..10 && maximum in current..10) {
+            return current to maximum
         }
+        // Some skill pages render only fraction badges rather than a labelled Level field.
+        // A bounded X/Y pair is more useful than reporting 0/0, while the surrounding Skill
+        // name and description still identify the captured page.
+        return CaptureParsing.parseFractionPairs(text)
+            .firstOrNull { (_, max) -> max in 1..10 }
+            ?: (0 to 0)
     }
 
     private fun extractFragments(text: String): FragmentStatus {

@@ -4,6 +4,26 @@ object HeroDatabase {
 
     private val heroes = listOf(
         Hero(
+            id = "eileen_volt",
+            name = "Eileen Volt",
+            rarity = HeroRarity.LEGENDARY,
+            // The visible Arc Engineer Profile has a ranged-damage stat profile. The exact skill
+            // details are deliberately captured from the in-game Skills pages rather than guessed.
+            role = HeroRole.DAMAGE,
+            faction = Faction.SCIENTISTS,
+            skills = listOf(
+                HeroSkill("Skill 1", "Capture Eileen Volt's Skills page for the in-game description", HeroSkill.SkillType.ACTIVE, 1),
+                HeroSkill("Skill 2", "Capture Eileen Volt's Skills page for the in-game description", HeroSkill.SkillType.PASSIVE, 2),
+                HeroSkill("Skill 3", "Capture Eileen Volt's Skills page for the in-game description", HeroSkill.SkillType.ULTIMATE, 1),
+                HeroSkill("Skill 4", "Capture Eileen Volt's Skills page for the in-game description", HeroSkill.SkillType.AWAKENED, 3)
+            ),
+            // Verified from the supplied Level 60 Profile screen: DMG 6,477, DEF 35,342, HP 322,831.
+            baseStats = HeroStats(6477, 35342, 322831, 100, 0.06f, 1.4f),
+            synergies = emptyList(),
+            counters = emptyList(),
+            weakAgainst = emptyList()
+        ),
+        Hero(
             id = "miyamoto_doichi",
             name = "Miyamoto Doichi",
             rarity = HeroRarity.LEGENDARY,

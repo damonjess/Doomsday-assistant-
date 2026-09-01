@@ -24,7 +24,6 @@ import android.os.Process
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.widget.Toast
-import java.util.UUID
 
 class ScreenCaptureService : Service() {
 
@@ -118,58 +117,42 @@ class ScreenCaptureService : Service() {
                         Log.d("DoomsdayCapture", "Bitmap captured: ${bitmap.width}x${bitmap.height}")
                         status("Reading page…")
                         
-                        // One small capture button supports a staged collection workflow:
-                        // Profile first (selects the hero), then Talent Tree and each Skills page.
-                        // Results are written to storage and confirmed by toast, leaving the game visible.
+                        // One capture button keeps the staged workflow, but a Profile is never
+                        // auto-saved from OCR. The full image is retained locally and each proposed
+                        // field is reviewed before it becomes an Arena input.
                         val stats = StatsExtractor(bitmap).extract()
-                        val detectedHero = HeroDatabase.findHeroByName(stats.detectedHeroName)
-                        val profileSaved = detectedHero != null && stats.level > 0 && saveCapturedHero(detectedHero, stats)
-
-                        if (profileSaved) {
-                            status("Saved ${detectedHero!!.name} profile — capture Talent Tree next")
-                        } else {
-                            val detectedScreen = ScreenTypeDetector().detectScreen(bitmap)
-                            when (detectedScreen.screenType) {
-                                ScreenType.TALENT_TREE -> {
-                                    val savedHero = storage.saveTalentForActive(
-                                        TalentScreenAnalyzer().analyze(bitmap, detectedScreen.rawText)
-                                    )
-                                    status(if (savedHero != null) {
-                                        "Saved ${savedHero.name} Talent Tree — open Skills next"
-                                    } else {
-                                        "Capture this hero Profile first"
-                                    })
-                                }
-                                ScreenType.SKILLS_DETAIL -> {
-                                    val savedHero = storage.saveSkillForActive(
-                                        SkillsScreenAnalyzer().analyze(bitmap, detectedScreen.rawText)
-                                    )
-                                    status(if (savedHero != null) {
-                                        "Saved ${savedHero.name} skill — capture another or open Arena"
-                                    } else {
-                                        "Capture this hero Profile first"
-                                    })
-                                }
-                                else -> if (mode == MODE_SAVE_ARENA) {
-                                    mainHandler.post {
-                                        toast("Hero details need confirmation")
-                                        val overlayIntent = Intent(this@ScreenCaptureService, HeroPickerOverlay::class.java).apply {
-                                            putExtra("level", stats.level)
-                                            putExtra("power", stats.power)
-                                            putExtra("stars", stats.stars)
-                                            putExtra("skills", stats.skillLevels.toIntArray())
-                                            putExtra("dmg", stats.dmg)
-                                            putExtra("hp", stats.hp)
-                                            putExtra("def", stats.def)
-                                            putExtra("squad", stats.squad)
-                                            putExtra("detected_hero_name", stats.detectedHeroName)
-                                        }
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(overlayIntent) else startService(overlayIntent)
-                                    }
+                        val detectedScreen = ScreenTypeDetector().detectScreen(bitmap)
+                        when (detectedScreen.screenType) {
+                            ScreenType.HERO_PROFILE -> {
+                                val evidencePath = ProfileEvidenceStore.save(this@ScreenCaptureService, bitmap)
+                                if (evidencePath == null) {
+                                    status("Could not retain the Profile image — tap capture again")
                                 } else {
-                                    status("Open a Hero Profile, Talent Tree, or Skills page first")
+                                    requestHeroConfirmation(stats, evidencePath)
+                                    status("Review the captured Profile before saving it")
                                 }
                             }
+                            ScreenType.TALENT_TREE -> {
+                                val savedHero = storage.saveTalentForActive(
+                                    TalentScreenAnalyzer().analyze(bitmap, detectedScreen.rawText)
+                                )
+                                status(if (savedHero != null) {
+                                    "Saved ${savedHero.name} Talent Tree — open Skills next"
+                                } else {
+                                    "Save a reviewed Hero Profile first"
+                                })
+                            }
+                            ScreenType.SKILLS_DETAIL -> {
+                                val savedHero = storage.saveSkillForActive(
+                                    SkillsScreenAnalyzer().analyze(bitmap, detectedScreen.rawText)
+                                )
+                                status(if (savedHero != null) {
+                                    "Saved ${savedHero.name} skill — capture another or open Arena"
+                                } else {
+                                    "Save a reviewed Hero Profile first"
+                                })
+                            }
+                            else -> status("Open a Hero Profile, Talent Tree, or Skills page first")
                         }
                     } else {
                         Log.e("DoomsdayCapture", "Bitmap capture failed")
@@ -269,35 +252,30 @@ class ScreenCaptureService : Service() {
     }
 
 
-    private fun saveCapturedHero(hero: Hero, stats: StatsExtractor.GameStats): Boolean {
-        // Reject individual malformed values rather than allowing OCR artefacts such as Power 60
-        // or DEF 4 to affect Arena scoring and in-app upgrade advice.
-        val trustedPower = stats.power.takeIf { it >= 10_000 } ?: 0L
-        val trustedDamage = stats.dmg.takeIf { it >= 100 } ?: 0
-        val trustedHp = stats.hp.takeIf { it >= 1_000 } ?: 0
-        val trustedDefense = stats.def.takeIf { it >= 100 } ?: 0
-        val captured = CapturedHero(
-            id = UUID.randomUUID().toString(),
-            heroId = hero.id,
-            name = hero.name,
-            rarity = hero.rarity,
-            role = hero.role,
-            faction = hero.faction,
-            level = stats.level,
-            stars = stats.stars,
-            power = trustedPower,
-            stats = HeroStats(
-                attack = trustedDamage,
-                defense = trustedDefense,
-                hp = trustedHp,
-                speed = hero.baseStats.speed,
-                critRate = hero.baseStats.critRate,
-                critDamage = hero.baseStats.critDamage
-            ),
-            skillLevels = stats.skillLevels,
-            isMaxed = false
-        )
-        return storage.saveProfile(captured)
+    private fun requestHeroConfirmation(stats: StatsExtractor.GameStats, evidencePath: String) {
+        mainHandler.post {
+            // Stop any legacy overlay review from an earlier session before showing the normal
+            // activity. A pending draft must never cover another application.
+            stopService(Intent(this@ScreenCaptureService, HeroPickerOverlay::class.java))
+            // Use a normal activity rather than an application-overlay form. This lets Home and
+            // Back behave normally and prevents a suspended review from covering other apps.
+            val reviewIntent = Intent(this@ScreenCaptureService, ProfileReviewActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra("level", stats.level)
+                putExtra("power", stats.power)
+                putExtra("stars", stats.stars)
+                putExtra("skills", stats.skillLevels.toIntArray())
+                putExtra("dmg", stats.dmg)
+                putExtra("hp", stats.hp)
+                putExtra("def", stats.def)
+                putExtra("squad", stats.squad)
+                putExtra("squad_type", stats.squadType)
+                putStringArrayListExtra("profile_tags", ArrayList(stats.profileTags))
+                putExtra("detected_hero_name", stats.detectedHeroName)
+                putExtra("profile_evidence_path", evidencePath)
+            }
+            startActivity(reviewIntent)
+        }
     }
 
     private fun buildNotification(): Notification {

@@ -10,8 +10,8 @@
         android:layout_height="56dp"
         android:layout_gravity="center"
         android:background="@drawable/floating_button_bg"
-        android:src="@android:drawable/ic_menu_info_details"
-        android:contentDescription="Doomsday Assistant"
+        android:src="@android:drawable/ic_menu_camera"
+        android:contentDescription="Capture the current hero page"
         android:elevation="8dp" />
 
 </FrameLayout>

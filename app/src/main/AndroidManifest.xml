@@ -32,6 +32,12 @@
             android:label="Hero Analysis"
             android:theme="@style/Theme.AppCompat.Light.DarkActionBar" />
 
+        <activity android:name=".ProfileReviewActivity"
+            android:exported="false"
+            android:label="Review Hero Profile"
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.AppCompat.Light.NoActionBar" />
+
         <service android:name=".FloatingButtonService"
             android:enabled="true"
             android:exported="false"

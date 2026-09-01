@@ -11,14 +11,22 @@ class ScreenRegionExtractor(private val bitmap: Bitmap) {
     data class Region(val name: String, val rect: Rect, val description: String)
 
     fun getHeroProfileRegions(): List<Region> = listOf(
-        // The hero-information panel is on the right side of the supplied 2808×1256 landscape screen.
-        Region("hero_name", pctRect(0.62, 0.08, 0.95, 0.18), "Hero name + title"),
-        Region("hero_class", pctRect(0.62, 0.18, 0.95, 0.25), "Class badges"),
-        Region("stars", pctRect(0.62, 0.25, 0.85, 0.32), "Star rating"),
-        Region("level_exp", pctRect(0.62, 0.32, 0.95, 0.42), "Level badge + EXP"),
-        Region("stats_block", pctRect(0.62, 0.42, 0.95, 0.58), "DMG / HP / DEF / Squad"),
-        Region("power_score", pctRect(0.35, 0.82, 0.55, 0.88), "Total power number"),
-        Region("skill_icons", pctRect(0.62, 0.68, 0.95, 0.82), "Skill icon row"),
+        // Calibrated against the supplied 2808×1256 Doomsday Profile. The former name crop
+        // ended on the first baseline of multi-word names (Peter Karelin), while the prior Might
+        // crop was on the character art instead of the gold value beneath the hero.
+        Region("hero_name", pctRect(0.62, 0.090, 0.96, 0.215), "Hero title + full visible name"),
+        Region("hero_class", pctRect(0.62, 0.190, 0.96, 0.295), "Squad type and role tags"),
+        Region("stars", pctRect(0.62, 0.270, 0.92, 0.380), "Entire gold star rating"),
+        Region("level_exp", pctRect(0.62, 0.340, 0.96, 0.505), "Full level badge + EXP"),
+        Region("stats_block", pctRect(0.62, 0.475, 0.99, 0.605), "DMG / HP / DEF / Squad labelled rows"),
+        // These are only fallbacks. ProfileLayoutReader now binds values to the matching visible
+        // label, which prevents a neighbouring EXP or HP value from being assigned to DMG.
+        Region("dmg_value", pctRect(0.700, 0.485, 0.830, 0.550), "DMG value"),
+        Region("hp_value", pctRect(0.865, 0.485, 0.990, 0.550), "HP value"),
+        Region("def_value", pctRect(0.700, 0.545, 0.830, 0.610), "DEF value"),
+        Region("squad_value", pctRect(0.865, 0.545, 0.990, 0.610), "Squad value"),
+        Region("power_score", pctRect(0.400, 0.780, 0.600, 0.910), "Visible Might total beneath hero"),
+        Region("skill_icons", pctRect(0.62, 0.680, 0.96, 0.850), "Four visible skill badges"),
         Region("hero_roster", pctRect(0.02, 0.12, 0.22, 0.95), "Left sidebar hero list")
     )
 
@@ -31,7 +39,8 @@ class ScreenRegionExtractor(private val bitmap: Bitmap) {
     )
 
     fun getSkillsDetailRegions(): List<Region> = listOf(
-        Region("skill_name", pctRect(0.55, 0.05, 0.95, 0.12), "Skill name + type"),
+        // Exclude the Skills Reset button above the selected skill title.
+        Region("skill_name", pctRect(0.55, 0.08, 0.95, 0.14), "Selected skill name + type"),
         Region("skill_description", pctRect(0.55, 0.25, 0.95, 0.55), "Description text"),
         Region("upgrade_preview", pctRect(0.55, 0.55, 0.95, 0.68), "Upgrade Preview"),
         Region("fragment_info", pctRect(0.55, 0.72, 0.95, 0.82), "Fragment count"),

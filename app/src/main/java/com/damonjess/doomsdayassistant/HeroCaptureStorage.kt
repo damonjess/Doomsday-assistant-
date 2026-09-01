@@ -14,7 +14,6 @@ class HeroCaptureStorage(context: Context) {
         private const val PREFS_NAME = "DoomsdayArenaRoster"
         private const val KEY_ROSTER = "captured_heroes"
         private const val KEY_ACTIVE_HERO_ID = "active_hero_id"
-        private const val MAX_ROSTER_SIZE = 50
     }
 
     /** Saves a profile capture and selects it as the target for the next Talent and Skills scans. */
@@ -25,17 +24,7 @@ class HeroCaptureStorage(context: Context) {
     }
 
     fun saveHero(hero: CapturedHero): Boolean {
-        val roster = getAllHeroes().toMutableList()
-        val old = roster.firstOrNull { it.heroId == hero.heroId }
-        roster.removeAll { it.heroId == hero.heroId }
-        // A re-captured profile should update its base fields without discarding linked Talent/Skill scans.
-        val merged = hero.copy(
-            talent = if (hero.talent.captured) hero.talent else old?.talent ?: hero.talent,
-            capturedSkills = if (hero.capturedSkills.isNotEmpty()) hero.capturedSkills else old?.capturedSkills ?: emptyList(),
-            profileCaptured = true
-        )
-        roster.add(merged)
-        while (roster.size > MAX_ROSTER_SIZE) roster.removeAt(0)
+        val roster = RosterMergePolicy.mergeProfile(getAllHeroes(), hero)
         val success = saveRoster(roster)
         Log.d("DoomsdayCapture", "Saved profile ${hero.name}; roster size=${roster.size}")
         return success
@@ -52,8 +41,10 @@ class HeroCaptureStorage(context: Context) {
         return getAllHeroes().firstOrNull { it.heroId == heroId }
     }
 
+    fun getReviewedHeroes(): List<CapturedHero> = getAllHeroes().filter { it.profileVerified }
+
     fun saveTalentForActive(analysis: TalentScreenAnalyzer.TalentAnalysis): CapturedHero? {
-        val active = getActiveHero() ?: return null
+        val active = getActiveHero()?.takeIf { it.profileVerified } ?: return null
         val readableTrees = analysis.trees.filter { it.nodes.isNotEmpty() }
         val treeSummary = if (readableTrees.isEmpty()) {
             "Talent Tree captured. Its node levels are graphical on this game screen, so no false completion percentage was saved."
@@ -78,7 +69,7 @@ class HeroCaptureStorage(context: Context) {
     }
 
     fun saveSkillForActive(analysis: SkillsScreenAnalyzer.SkillsAnalysis): CapturedHero? {
-        val active = getActiveHero() ?: return null
+        val active = getActiveHero()?.takeIf { it.profileVerified } ?: return null
         val savedSkill = CapturedSkillData(
             name = analysis.skillName,
             type = analysis.skillType,
@@ -152,8 +143,10 @@ class HeroCaptureStorage(context: Context) {
         put("rarity", hero.rarity.name); put("role", hero.role.name); put("faction", hero.faction.name)
         put("level", hero.level); put("stars", hero.stars); put("power", hero.power)
         put("attack", hero.stats.attack); put("defense", hero.stats.defense); put("hp", hero.stats.hp)
+        put("squad", hero.squad); put("squadType", hero.squadType); put("profileTags", JSONArray(hero.profileTags))
         put("speed", hero.stats.speed); put("critRate", hero.stats.critRate); put("critDamage", hero.stats.critDamage)
         put("skillLevels", JSONArray(hero.skillLevels)); put("profileCaptured", hero.profileCaptured)
+        put("profileVerified", hero.profileVerified); put("profileEvidencePath", hero.profileEvidencePath)
         put("capturedAt", hero.capturedAt); put("isMaxed", hero.isMaxed)
         put("talent", JSONObject().apply {
             put("captured", hero.talent.captured); put("points", hero.talent.pointsAvailable)
@@ -198,8 +191,17 @@ class HeroCaptureStorage(context: Context) {
             faction = safeValueOf(obj.optString("faction"), Faction.SURVIVORS),
             level = obj.optInt("level", 0), stars = obj.optInt("stars", 0), power = obj.optLong("power", 0),
             stats = HeroStats(obj.optInt("attack", 0), obj.optInt("defense", 0), obj.optInt("hp", 0), obj.optInt("speed", 0), obj.optDouble("critRate", 0.0).toFloat(), obj.optDouble("critDamage", 0.0).toFloat()),
-            skillLevels = skillLevels, profileCaptured = obj.optBoolean("profileCaptured", true), talent = talent,
-            capturedSkills = skillData, capturedAt = obj.optLong("capturedAt", System.currentTimeMillis()), isMaxed = obj.optBoolean("isMaxed", false)
+            skillLevels = skillLevels,
+            squad = obj.optInt("squad", 0),
+            squadType = obj.optString("squadType", ""),
+            profileTags = obj.optJSONArray("profileTags")?.let { tags -> List(tags.length()) { i -> tags.optString(i) } } ?: emptyList(),
+            profileCaptured = obj.optBoolean("profileCaptured", true),
+            // Records written before the review-first redesign do not have an explicit approval.
+            // Treat those as unreviewed rather than allowing earlier OCR errors into Arena scoring.
+            profileVerified = obj.optBoolean("profileVerified", false),
+            profileEvidencePath = obj.optString("profileEvidencePath", ""),
+            talent = talent, capturedSkills = skillData,
+            capturedAt = obj.optLong("capturedAt", System.currentTimeMillis()), isMaxed = obj.optBoolean("isMaxed", false)
         )
     }
 

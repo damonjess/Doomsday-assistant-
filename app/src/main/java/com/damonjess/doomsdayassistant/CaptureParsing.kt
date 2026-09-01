@@ -21,6 +21,19 @@ object CaptureParsing {
         return match?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..999 } ?: 0
     }
 
+    /**
+     * Parses the Profile level badge. The crop is restricted to the LV circle and its adjacent EXP
+     * panel, so a standalone 1–3 digit number may safely be accepted after normal LV parsing.
+     * Numbers that are part of comma-separated EXP totals are excluded.
+     */
+    fun parseProfileLevelBadge(text: String): Int {
+        parseLevel(text).takeIf { it > 0 }?.let { return it }
+        return Regex("""(?<!\d)([1-9]\d{0,2})(?![\d,])""")
+            .findAll(text)
+            .mapNotNull { match -> match.groupValues[1].toIntOrNull() }
+            .firstOrNull { it in 1..120 } ?: 0
+    }
+
     fun parseStars(text: String): Int {
         val numeric = Regex("""(\d{1,2})\s*[★⭐]""").find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (numeric != null && numeric in 1..12) return numeric

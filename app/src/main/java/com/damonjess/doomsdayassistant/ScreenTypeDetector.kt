@@ -34,43 +34,48 @@ class ScreenTypeDetector {
         return result
     }
 
-    private fun identifyByLandmarks(text: String): ScreenType {
-        val lower = text.lowercase()
-        val scores = mapOf(
-            ScreenType.HERO_PROFILE to score(lower, listOf(
-                10 to listOf("hero talent", "chronicles", "skin"),
-                6 to listOf("dmg", "hp", "def"),
-                4 to listOf("might", "squad", "level")
-            )),
-            ScreenType.TALENT_TREE to score(lower, listOf(
-                14 to listOf("talent points", "talent point"),
-                10 to listOf("talent reset", "reset talents"),
-                5 to listOf("recommended", "infantry", "general")
-            )),
-            ScreenType.SKILLS_DETAIL to score(lower, listOf(
-                14 to listOf("hero skill info", "upgrade preview"),
-                9 to listOf("passive skill", "active skill", "skills reset"),
-                6 to listOf("fragment", "exchange", "level up")
-            )),
-            ScreenType.ARMAMENTS to score(lower, listOf(
-                14 to listOf("hero armaments", "armament attribute"),
-                9 to listOf("quick equip", "unequip all"),
-                6 to listOf("squad atk", "squad def", "lethality")
-            )),
-            ScreenType.ARENA_FORMATION to score(lower, listOf(
-                14 to listOf("formation complete"),
-                10 to listOf("arena of doom", "arena formation"),
-                6 to listOf("deploy", "total power", "formation")
-            ))
-        )
+    private fun identifyByLandmarks(text: String): ScreenType = classifyLandmarks(text)
 
-        val best = scores.maxByOrNull { it.value } ?: return ScreenType.UNKNOWN
-        return if (best.value >= 10) best.key else ScreenType.UNKNOWN
-    }
+    companion object {
+        /** Pure classifier kept accessible to regression tests for profile-first capture routing. */
+        internal fun classifyLandmarks(text: String): ScreenType {
+            val lower = text.lowercase()
+            val scores = mapOf(
+                ScreenType.HERO_PROFILE to score(lower, listOf(
+                    10 to listOf("hero talent", "chronicles", "skin"),
+                    6 to listOf("dmg", "hp", "def"),
+                    4 to listOf("might", "squad", "level")
+                )),
+                ScreenType.TALENT_TREE to score(lower, listOf(
+                    14 to listOf("talent points", "talent point"),
+                    10 to listOf("talent reset", "reset talents"),
+                    5 to listOf("recommended", "infantry", "general")
+                )),
+                ScreenType.SKILLS_DETAIL to score(lower, listOf(
+                    14 to listOf("hero skill info", "upgrade preview"),
+                    9 to listOf("passive skill", "active skill", "skills reset"),
+                    6 to listOf("fragment", "exchange", "level up")
+                )),
+                ScreenType.ARMAMENTS to score(lower, listOf(
+                    14 to listOf("hero armaments", "armament attribute"),
+                    9 to listOf("quick equip", "unequip all"),
+                    6 to listOf("squad atk", "squad def", "lethality")
+                )),
+                ScreenType.ARENA_FORMATION to score(lower, listOf(
+                    14 to listOf("formation complete"),
+                    10 to listOf("arena of doom", "arena formation"),
+                    6 to listOf("deploy", "total power", "formation")
+                ))
+            )
 
-    private fun score(text: String, groups: List<Pair<Int, List<String>>>): Int {
-        return groups.sumOf { (weight, terms) ->
-            if (terms.any(text::contains)) weight else 0
+            val best = scores.maxByOrNull { it.value } ?: return ScreenType.UNKNOWN
+            return if (best.value >= 10) best.key else ScreenType.UNKNOWN
+        }
+
+        private fun score(text: String, groups: List<Pair<Int, List<String>>>): Int {
+            return groups.sumOf { (weight, terms) ->
+                if (terms.any(text::contains)) weight else 0
+            }
         }
     }
 

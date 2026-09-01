@@ -10,28 +10,31 @@ class ArenaOfDoomOptimizer {
     }
 
     fun optimize(roster: List<CapturedHero>): ArenaOptimizationResult {
-        if (roster.isEmpty()) {
+        val reviewedRoster = roster.filter { it.profileVerified }
+        if (reviewedRoster.isEmpty()) {
             return createEmptyResult()
         }
 
-        val candidates = roster.sortedByDescending { it.combatScore() }
-            .take(min(roster.size, MAX_TEAM_CANDIDATES))
+        val candidates = reviewedRoster.sortedByDescending { it.combatScore() }
+            .take(min(reviewedRoster.size, MAX_TEAM_CANDIDATES))
 
         val teams = generateTeams(candidates)
         val scoredTeams = teams.map { scoreTeam(it) }
             .sortedByDescending { it.teamScore }
 
-        val bestTeam = scoredTeams.firstOrNull() ?: createEmptyTeam()
-        val bestPair = bestTeam.bestPair()
+        // A pair recommendation is useful as soon as two Profiles are captured. Do not require a
+        // hardcoded five-hero team or a catalogue-defined composition before giving local advice.
+        val bestTeam = scoredTeams.firstOrNull() ?: createPartialTeam(candidates)
+        val bestPair = bestTeam.bestPair() ?: generatePairs(candidates).firstOrNull()
 
         val pairAnalysis = if (bestPair != null) {
             PairingEngine.analyzePair(bestPair.first, bestPair.second)
         } else {
-            "Not enough heroes for pairing analysis"
+            "Capture at least two hero Profiles to receive a pair recommendation."
         }
 
         return ArenaOptimizationResult(
-            savedRoster = roster,
+            savedRoster = reviewedRoster,
             topTeams = scoredTeams.take(MAX_RESULTS),
             bestOverallTeam = bestTeam,
             bestPair = bestPair ?: Pair(
@@ -40,7 +43,8 @@ class ArenaOfDoomOptimizer {
             ),
             pairAnalysis = pairAnalysis,
             roleCoverage = countRoles(bestTeam.allHeroes()),
-            factionBonus = countFactions(bestTeam.allHeroes())
+            factionBonus = countFactions(bestTeam.allHeroes()),
+            formation = recommendFormation(bestTeam, bestPair)
         )
     }
 
@@ -210,7 +214,11 @@ class ArenaOfDoomOptimizer {
     }
 
     private fun calculateFactionBonus(heroes: List<CapturedHero>): Double {
-        val factionCounts = heroes.groupingBy { it.faction }.eachCount()
+        // Generic visual captures do not assert a faction, so a shared neutral placeholder must
+        // never create a fictional faction bonus.
+        val knownFactionHeroes = heroes.filterNot { it.heroId.startsWith("scanned_") }
+        if (knownFactionHeroes.isEmpty()) return 0.0
+        val factionCounts = knownFactionHeroes.groupingBy { it.faction }.eachCount()
         val maxSameFaction = factionCounts.values.maxOrNull() ?: 0
         return when {
             maxSameFaction >= 4 -> 100.0
@@ -218,6 +226,66 @@ class ArenaOfDoomOptimizer {
             maxSameFaction == 2 -> 50.0
             else -> 25.0
         }
+    }
+
+    /**
+     * Converts the best five-hero selection into the two-row formation the player can place in
+     * Arena of Doom.  Tanks and durable controllers absorb the opening pressure; ranged damage,
+     * assassins, and supports stay behind them to keep dealing damage and protecting the team.
+     */
+    private fun recommendFormation(team: ArenaTeam, recommendedPair: Pair<CapturedHero, CapturedHero>? = null): ArenaFormation? {
+        val heroes = team.allHeroes().filter { it.id.isNotBlank() }
+        if (heroes.isEmpty()) return null
+
+        // With only the recommended pair available, the game's paired tile must stay together.
+        // Choose the row for the tile as a unit; never split its two heroes between rows.
+        if (heroes.size == 2 && recommendedPair != null) {
+            val pair = listOf(recommendedPair.first, recommendedPair.second)
+            val shouldFront = pair.any { it.role == HeroRole.TANK || it.role == HeroRole.CONTROL }
+            return if (shouldFront) {
+                ArenaFormation(pair, emptyList(), "Keep this pair together in the FRONT row: its tank/control member needs to absorb or disrupt opening pressure.")
+            } else {
+                ArenaFormation(emptyList(), pair, "Keep this pair together in the BACK row: neither hero is a frontline tank/control anchor.")
+            }
+        }
+
+        fun durability(hero: CapturedHero): Long =
+            hero.stats.hp.toLong() + hero.stats.defense.toLong() * 8L + hero.power / 10L
+
+        fun frontPriority(hero: CapturedHero): Int = when (hero.role) {
+            HeroRole.TANK -> 500
+            HeroRole.CONTROL -> 350
+            HeroRole.SUPPORT -> 180
+            HeroRole.DAMAGE -> 80
+            HeroRole.ASSASSIN -> 40
+        }
+
+        // Full teams use paired tiles as indivisible units. A pair is assigned to the front only
+        // when its strongest front priority justifies it; both members then remain in that row.
+        val tiles = listOf(team.tile1, team.tile2, team.tile3, team.tile4, team.tile5)
+            .filter { it.heroes.any { hero -> hero.id.isNotBlank() } }
+        val frontTileCount = if (heroes.size >= 4) 2 else 1
+        val frontTiles = tiles.sortedWith(
+            compareByDescending<TileAssignment> { tile -> tile.heroes.maxOf { frontPriority(it) } }
+                .thenByDescending { tile -> tile.heroes.sumOf { durability(it) } }
+                .thenByDescending { tile -> tile.tileScore() }
+        ).take(frontTileCount)
+        val frontIds = frontTiles.flatMap { it.heroes }.map { it.id }.toSet()
+        val front = frontTiles.flatMap { it.heroes }
+        val back = tiles.filterNot { tile -> tile.heroes.any { it.id in frontIds } }.flatMap { it.heroes }
+
+        val frontReason = when {
+            front.any { it.role == HeroRole.TANK } -> "Tank protection anchors the front row."
+            front.any { it.role == HeroRole.CONTROL } -> "Your most durable control hero opens in front to disrupt the enemy."
+            else -> "Your two most durable available heroes protect the back line."
+        }
+        val backReason = if (back.any { it.role == HeroRole.SUPPORT }) {
+            "Support stays protected while it sustains the damage dealers."
+        } else {
+            "Damage heroes remain protected so they can keep attacking."
+        }
+
+        return ArenaFormation(front, back, "$frontReason $backReason")
     }
 
     private fun countRoles(heroes: List<CapturedHero>): Map<HeroRole, Int> {
@@ -239,6 +307,17 @@ class ArenaOfDoomOptimizer {
             tailCombos.forEach { result.add(listOf(head) + it) }
         }
         return result
+    }
+
+    private fun createPartialTeam(heroes: List<CapturedHero>): ArenaTeam {
+        val slots = (0 until 5).map { index ->
+            heroes.getOrNull(index)?.let { TileAssignment(index + 1, listOf(it)) }
+                ?: TileAssignment(index + 1, emptyList())
+        }
+        return ArenaTeam(
+            tile1 = slots[0], tile2 = slots[1], tile3 = slots[2], tile4 = slots[3], tile5 = slots[4],
+            teamScore = 0.0, synergyScore = 0.0, coverageScore = 0.0, pairScore = 0.0
+        )
     }
 
     private fun createEmptyResult(): ArenaOptimizationResult {

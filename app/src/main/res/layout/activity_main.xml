@@ -56,6 +56,18 @@
         android:layout_marginBottom="12dp" />
 
     <Button
+        android:id="@+id/resume_draft_button"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Resume Saved Profile Draft"
+        android:backgroundTint="#7A4B14"
+        android:textColor="#ffffff"
+        android:padding="16dp"
+        android:textStyle="bold"
+        android:layout_marginBottom="12dp"
+        android:visibility="gone" />
+
+    <Button
         android:id="@+id/arena_button"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

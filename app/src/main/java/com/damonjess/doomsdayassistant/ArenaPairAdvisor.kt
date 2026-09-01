@@ -16,12 +16,13 @@ object ArenaPairAdvisor {
     )
 
     fun findBestPair(roster: List<CapturedHero>): PairRecommendation? {
-        if (roster.size < 2) return null
+        val reviewedRoster = roster.filter { it.profileVerified }
+        if (reviewedRoster.size < 2) return null
 
-        val best = roster.indices
+        val best = reviewedRoster.indices
             .flatMap { firstIndex ->
-                (firstIndex + 1 until roster.size).map { secondIndex ->
-                    roster[firstIndex] to roster[secondIndex]
+                (firstIndex + 1 until reviewedRoster.size).map { secondIndex ->
+                    reviewedRoster[firstIndex] to reviewedRoster[secondIndex]
                 }
             }
             .maxByOrNull { (first, second) -> PairingEngine.calculatePairScore(first, second) }
@@ -29,10 +30,12 @@ object ArenaPairAdvisor {
 
         val (first, second) = best
         val incompleteData = listOf(first, second).any { hero ->
-            hero.power <= 0L || (hero.stats.attack <= 0 && hero.stats.hp <= 0 && hero.stats.defense <= 0)
+            hero.stats.attack <= 0 || hero.stats.hp <= 0 || hero.stats.defense <= 0 || hero.squad <= 0
         }
         val notice = if (incompleteData) {
-            "This pair is ranked from role, faction, and built-in hero synergy. Re-capture the two hero profiles after installing this update to include power and stat balance."
+            "Some labelled Profile combat rows were not read. The pair uses the verified fields that are available; re-capture only if you want a more precise comparison."
+        } else if (listOf(first, second).any { it.power <= 0L }) {
+            "This pair is ranked from verified DMG, HP, DEF, Squad, stars, level, and captured skills. Might was not visible, so it was not required."
         } else {
             null
         }

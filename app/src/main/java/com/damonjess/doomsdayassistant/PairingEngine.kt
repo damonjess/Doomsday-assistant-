@@ -5,8 +5,12 @@ object PairingEngine {
     fun calculatePairScore(hero1: CapturedHero, hero2: CapturedHero): Double {
         var score = 0.0
         score += roleSynergy(hero1.role, hero2.role)
-        score += factionSynergy(hero1.faction, hero2.faction)
-        score += databaseSynergy(hero1, hero2)
+        // Generic visual captures do not claim a faction or a database relationship; score those
+        // pairs only from their visible stats, inferred combat role, and captured skills.
+        if (!isGenericCapture(hero1) && !isGenericCapture(hero2)) {
+            score += factionSynergy(hero1.faction, hero2.faction)
+            score += databaseSynergy(hero1, hero2)
+        }
         score += statComplement(hero1, hero2)
         score += powerBalance(hero1, hero2)
         return score.coerceIn(0.0, 100.0)
@@ -34,18 +38,21 @@ object PairingEngine {
             else -> reasons.add("Balanced role coverage")
         }
 
-        if (hero1.faction == hero2.faction) {
-            reasons.add("Same faction (${hero1.faction}) = faction bonuses stack")
-        }
+        if (!isGenericCapture(hero1) && !isGenericCapture(hero2)) {
+            if (hero1.faction == hero2.faction) {
+                reasons.add("Same faction (${hero1.faction}) = faction bonuses stack")
+            }
 
-        val dbHero1 = HeroDatabase.findHeroByName(hero1.heroId)
-        val dbHero2 = HeroDatabase.findHeroByName(hero2.heroId)
-
-        if (dbHero1?.synergies?.contains(hero2.heroId) == true) {
-            reasons.add("${hero1.name} has built-in synergy with ${hero2.name}")
-        }
-        if (dbHero2?.synergies?.contains(hero1.heroId) == true) {
-            reasons.add("${hero2.name} has built-in synergy with ${hero1.name}")
+            val dbHero1 = HeroDatabase.findHeroByName(hero1.heroId)
+            val dbHero2 = HeroDatabase.findHeroByName(hero2.heroId)
+            if (dbHero1?.synergies?.contains(hero2.heroId) == true) {
+                reasons.add("${hero1.name} has built-in synergy with ${hero2.name}")
+            }
+            if (dbHero2?.synergies?.contains(hero1.heroId) == true) {
+                reasons.add("${hero2.name} has built-in synergy with ${hero1.name}")
+            }
+        } else {
+            reasons.add("Recommendation is based on captured stats and roles, not a preset catalogue")
         }
 
         val maxPower = maxOf(hero1.power, hero2.power)
@@ -59,6 +66,8 @@ object PairingEngine {
 
         return reasons.joinToString("\n• ", "• ")
     }
+
+    private fun isGenericCapture(hero: CapturedHero): Boolean = hero.heroId.startsWith("scanned_")
 
     private fun roleSynergy(role1: HeroRole, role2: HeroRole): Double {
         return when {

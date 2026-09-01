@@ -23,6 +23,7 @@ class HeroAnalysisActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.analysis_title).text = hero.name
         findViewById<TextView>(R.id.capture_status).text = "Captured: ${hero.captureStatus()}"
         findViewById<TextView>(R.id.profile_data).text = buildString {
+            if (!hero.profileVerified) appendLine("UNREVIEWED: Re-capture this Profile and confirm fields against its evidence image before using it in Arena.")
             appendLine("Level ${hero.level}  •  ${hero.stars} stars")
             appendLine(if (hero.power > 0) "Power: ${hero.power}" else "Power: not verified — re-capture this hero profile for stat weighting.")
             if (hero.stats.attack > 0 && hero.stats.hp > 0 && hero.stats.defense > 0) {
@@ -51,11 +52,11 @@ class HeroAnalysisActivity : AppCompatActivity() {
             }
         }.trim()
 
-        val pair = ArenaPairAdvisor.findBestPair(storage.getAllHeroes())
+        val pair = ArenaPairAdvisor.findBestPair(storage.getReviewedHeroes())
         findViewById<TextView>(R.id.arena_advice).text = if (pair != null) {
             "ARENA OF DOOM\nBest roster pair: ${pair.first.name} + ${pair.second.name}\nScore: ${pair.score.toInt()}/100\n${pair.explanation}"
         } else {
-            "ARENA OF DOOM\nCapture at least two hero profiles to calculate a best pair."
+            "ARENA OF DOOM\nReview and save at least two hero Profiles to calculate a best pair."
         }
     }
 }

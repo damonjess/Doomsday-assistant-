@@ -30,7 +30,17 @@ data class CapturedHero(
     val power: Long,
     val stats: HeroStats,
     val skillLevels: List<Int>,
+    /** Number on the Profile's labelled Squad row. */
+    val squad: Int = 0,
+    /** Profile label such as Infantry Squad, Rider Squad, or Hunter Squad. */
+    val squadType: String = "",
+    /** Additional visible Profile tags such as General, Support, or Siege. */
+    val profileTags: List<String> = emptyList(),
     val profileCaptured: Boolean = true,
+    /** True only after every Profile field has been presented for review and saved by the user. */
+    val profileVerified: Boolean = true,
+    /** Private app-storage path to the Profile screenshot reviewed for this record. */
+    val profileEvidencePath: String = "",
     val talent: CapturedTalentData = CapturedTalentData(),
     val capturedSkills: List<CapturedSkillData> = emptyList(),
     val capturedAt: Long = System.currentTimeMillis(),
@@ -41,6 +51,7 @@ data class CapturedHero(
         score += stats.attack * 0.5
         score += stats.defense * 0.3
         score += stats.hp * 0.001
+        score += squad * 0.002
         score += stats.speed * 2.0
         score += stats.critRate * 1000
         score += stats.critDamage * 500
@@ -60,7 +71,7 @@ data class CapturedHero(
     }
 
     fun captureStatus(): String = buildList {
-        add("Profile")
+        add(if (profileVerified) "Reviewed Profile" else "Unreviewed Profile")
         if (talent.captured) add("Talent")
         if (capturedSkills.isNotEmpty()) add("Skills ${capturedSkills.size}")
     }.joinToString(" • ")
@@ -104,10 +115,18 @@ data class TileAssignment(
     val heroes: List<CapturedHero>,
     val isPaired: Boolean = heroes.size == 2
 ) {
-    init { require(heroes.size in 1..2) { "Tile must have 1 or 2 heroes" } }
+    // Optimizer candidates may leave unused tiles empty when testing pair/group layouts.
+    // Empty tiles are filtered before display and must not crash Arena calculation.
+    init { require(heroes.size in 0..2) { "Tile must have at most 2 heroes" } }
     fun tilePower(): Long = heroes.sumOf { it.power }
     fun tileScore(): Double = heroes.sumOf { it.combatScore() }
 }
+
+data class ArenaFormation(
+    val frontRow: List<CapturedHero>,
+    val backRow: List<CapturedHero>,
+    val rationale: String
+)
 
 data class ArenaOptimizationResult(
     val savedRoster: List<CapturedHero>,
@@ -116,5 +135,6 @@ data class ArenaOptimizationResult(
     val bestPair: Pair<CapturedHero, CapturedHero>,
     val pairAnalysis: String,
     val roleCoverage: Map<HeroRole, Int>,
-    val factionBonus: Map<Faction, Int>
+    val factionBonus: Map<Faction, Int>,
+    val formation: ArenaFormation? = null
 )

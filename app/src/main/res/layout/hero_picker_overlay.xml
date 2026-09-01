@@ -1,68 +1,85 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="#EE0F0F1A"
-    android:padding="16dp"
+    android:background="#F20F0F1A"
+    android:fillViewport="true"
     android:clickable="true"
     android:focusable="true">
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="🎯 Tap Your Hero"
-        android:textSize="22sp"
-        android:textStyle="bold"
-        android:textColor="#E94560"
-        android:layout_gravity="center_horizontal"
-        android:layout_marginBottom="8dp"/>
-
-    <TextView
-        android:id="@+id/picker_stats_text"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="Reading stats…"
-        android:textSize="13sp"
-        android:textColor="#A0A0A0"
-        android:fontFamily="monospace"
-        android:layout_marginBottom="12dp"/>
-
-    <ScrollView
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
-
-        <GridLayout
-            android:id="@+id/hero_grid"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:columnCount="2"/>
-    </ScrollView>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:layout_marginTop="12dp">
+        android:orientation="vertical"
+        android:padding="20dp">
 
-        <Button
-            android:id="@+id/picker_cancel_btn"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Cancel"
-            android:backgroundTint="#333333"
-            android:textColor="#FFFFFF"
-            android:layout_marginEnd="8dp"/>
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
 
-        <Button
-            android:id="@+id/picker_save_btn"
-            android:layout_width="0dp"
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Enter Reviewed Profile"
+                android:textSize="22sp"
+                android:textStyle="bold"
+                android:textColor="#E94560" />
+
+            <Button
+                android:id="@+id/picker_view_evidence_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="View Evidence"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#444444" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="💾 Save Hero"
-            android:backgroundTint="#E94560"
-            android:textColor="#FFFFFF"/>
+            android:text="Enter only values you can read from the full-size Profile image. Tap View Evidence to reopen it at full width."
+            android:textSize="14sp"
+            android:textColor="#D6D6D6"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="6dp" />
+
+        <TextView
+            android:id="@+id/picker_validation_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#FFCF70"
+            android:textSize="13sp"
+            android:layout_marginBottom="6dp" />
+
+        <EditText android:id="@+id/picker_name_input" android:layout_width="match_parent" android:layout_height="44dp" android:hint="Hero name shown in evidence" android:inputType="textCapWords" android:maxLines="1" android:textColor="#FFFFFF" android:textColorHint="#A0A0A0" android:backgroundTint="#E94560" />
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <EditText android:id="@+id/picker_level_input" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:hint="Level" android:inputType="number" android:textColor="#FFFFFF" android:textColorHint="#A0A0A0" android:backgroundTint="#E94560" android:layout_marginEnd="8dp" />
+            <EditText android:id="@+id/picker_stars_input" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:hint="Stars" android:inputType="number" android:textColor="#FFFFFF" android:textColorHint="#A0A0A0" android:backgroundTint="#E94560" />
+        </LinearLayout>
+
+        <EditText android:id="@+id/picker_power_input" android:layout_width="match_parent" android:layout_height="44dp" android:hint="Might / Power" android:inputType="number" android:textColor="#FFFFFF" android:textColorHint="#A0A0A0" android:backgroundTint="#E94560" />
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <EditText android:id="@+id/picker_dmg_input" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:hint="DMG" android:inputType="number" android:textColor="#FFFFFF" android:textColorHint="#A0A0A0" android:backgroundTint="#E94560" android:layout_marginEnd="8dp" />
+            <EditText android:id="@+id/picker_hp_input" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:hint="HP" android:inputType="number" android:textColor="#FFFFFF" android:textColorHint="#A0A0A0" android:backgroundTint="#E94560" />
+        </LinearLayout>
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <EditText android:id="@+id/picker_def_input" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:hint="DEF" android:inputType="number" android:textColor="#FFFFFF" android:textColorHint="#A0A0A0" android:backgroundTint="#E94560" android:layout_marginEnd="8dp" />
+            <EditText android:id="@+id/picker_squad_input" android:layout_width="0dp" android:layout_height="44dp" android:layout_weight="1" android:hint="Squad" android:inputType="number" android:textColor="#FFFFFF" android:textColorHint="#A0A0A0" android:backgroundTint="#E94560" />
+        </LinearLayout>
+
+        <EditText android:id="@+id/picker_squad_type_input" android:layout_width="match_parent" android:layout_height="44dp" android:hint="Squad type, e.g. Rider Squad" android:inputType="textCapSentences" android:maxLines="1" android:textColor="#FFFFFF" android:textColorHint="#A0A0A0" android:backgroundTint="#E94560" />
+        <EditText android:id="@+id/picker_tags_input" android:layout_width="match_parent" android:layout_height="44dp" android:hint="Profile tags, comma-separated" android:inputType="textCapSentences" android:maxLines="1" android:textColor="#FFFFFF" android:textColorHint="#A0A0A0" android:backgroundTint="#E94560" />
+        <EditText android:id="@+id/picker_skills_input" android:layout_width="match_parent" android:layout_height="44dp" android:hint="Visible skill badge levels, comma-separated" android:inputType="text" android:maxLines="1" android:textColor="#FFFFFF" android:textColorHint="#A0A0A0" android:backgroundTint="#E94560" />
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="12dp">
+            <Button android:id="@+id/picker_cancel_btn" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Cancel" android:backgroundTint="#333333" android:textColor="#FFFFFF" android:layout_marginEnd="8dp" />
+            <Button android:id="@+id/picker_save_btn" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Review &amp; Save" android:backgroundTint="#E94560" android:textColor="#FFFFFF" />
+        </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</ScrollView>

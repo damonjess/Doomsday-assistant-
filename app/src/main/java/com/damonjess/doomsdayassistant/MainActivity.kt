@@ -20,9 +20,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var permissionButton: Button
     private lateinit var startButton: Button
+    private lateinit var resumeDraftButton: Button
     private lateinit var arenaButton: Button
 
     private lateinit var storage: HeroCaptureStorage
+    private lateinit var drafts: ProfileReviewDraftStore
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,9 +33,11 @@ class MainActivity : AppCompatActivity() {
         statusText = findViewById(R.id.status_text)
         permissionButton = findViewById(R.id.permission_button)
         startButton = findViewById(R.id.start_button)
+        resumeDraftButton = findViewById(R.id.resume_draft_button)
         arenaButton = findViewById(R.id.arena_button)
 
         storage = HeroCaptureStorage(this)
+        drafts = ProfileReviewDraftStore(this)
 
         updateUI()
 
@@ -46,7 +50,17 @@ class MainActivity : AppCompatActivity() {
                 statusText.text = "❌ Overlay permission required first!"
                 return@setOnClickListener
             }
+            if (FloatingButtonService.isOverlayActive()) {
+                statusText.text = "🟢 Assistant is already active — use the existing floating button"
+                return@setOnClickListener
+            }
             startScreenCapture()
+        }
+
+        resumeDraftButton.setOnClickListener {
+            startActivity(Intent(this, ProfileReviewActivity::class.java).apply {
+                putExtra(ProfileReviewActivity.EXTRA_RESUME_DRAFT, true)
+            })
         }
 
         arenaButton.setOnClickListener {
@@ -64,6 +78,7 @@ class MainActivity : AppCompatActivity() {
         statusText.text = if (hasOverlay) "✅ Ready to start" else "⏳ Grant overlay permission"
         permissionButton.text = if (hasOverlay) "Overlay Permission ✅" else "Grant Overlay Permission"
         arenaButton.text = "🏟️ Arena of Doom (${storage.getRosterSize()} heroes)"
+        resumeDraftButton.visibility = if (drafts.load() != null) android.view.View.VISIBLE else android.view.View.GONE
     }
 
     private fun requestOverlayPermission() {

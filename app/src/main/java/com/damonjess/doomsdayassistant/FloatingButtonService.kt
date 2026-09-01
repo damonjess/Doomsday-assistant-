@@ -48,6 +48,11 @@ class FloatingButtonService : Service() {
         private val SESSION_LOCK = Any()
         @Volatile private var activeInstance: FloatingButtonService? = null
 
+        /** Returns true only while this process owns an attached capture overlay. */
+        fun isOverlayActive(): Boolean = synchronized(SESSION_LOCK) {
+            activeInstance?.floatingView != null
+        }
+
         /** Called by the capture service; it never starts or attaches an overlay. */
         fun notifyCaptureFinished() {
             activeInstance?.mainHandler?.post {
@@ -81,7 +86,8 @@ class FloatingButtonService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopCaptureService()
-                stopSelf()
+                removeButtonSafely()
+                stopSelfResult(startId)
                 return START_NOT_STICKY
             }
             ACTION_RESTORE -> {
@@ -100,9 +106,12 @@ class FloatingButtonService : Service() {
 
     private fun attachButtonIfNeeded() {
         if (!Settings.canDrawOverlays(this)) return
-        val current = floatingView
-        if (current != null && current.isAttachedToWindow) return
-        if (current != null) removeButtonSafely()
+
+        // Window attachment is asynchronous.  Checking isAttachedToWindow here created a race:
+        // a second service start could clear this reference before the first window reported itself
+        // attached, leaving that first red button visible and adding another one.  A non-null view
+        // is the single source of truth for this service session.
+        if (floatingView != null) return
 
         try {
             val view = LayoutInflater.from(this).inflate(R.layout.floating_button, null)
@@ -254,7 +263,9 @@ class FloatingButtonService : Service() {
     private fun removeButtonSafely() {
         val view = floatingView ?: return
         try {
-            if (view.isAttachedToWindow) windowManager.removeViewImmediate(view)
+            // Removal must be attempted even when attachment has not yet been reported.  Otherwise
+            // the first window can remain orphaned while the service loses its only reference to it.
+            windowManager.removeViewImmediate(view)
         } catch (error: Exception) {
             Log.w("DoomsdayCapture", "Overlay was already detached", error)
         } finally {

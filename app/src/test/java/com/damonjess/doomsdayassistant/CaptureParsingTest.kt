@@ -38,4 +38,51 @@ class CaptureParsingTest {
         assertNotNull(hero)
         assertEquals("Miyamoto Doichi", hero?.name)
     }
+
+    @Test
+    fun resolvesEileenVoltFromHerVisibleProfilePanel() {
+        val hero = HeroDatabase.findHeroByName("Arc Engineer\nEileen Volt\nInfantry Squad General Skills")
+        assertNotNull(hero)
+        assertEquals("eileen_volt", hero?.id)
+        assertEquals("Eileen Volt", hero?.name)
+    }
+
+    @Test
+    fun resolvesHeroFromTheFullProfilePanelText() {
+        val hero = HeroDatabase.findHeroByName("Scorched Earth Wanderer\nMiyamoto Doichi\nInfantry Squad General Skills")
+        assertNotNull(hero)
+        assertEquals("Miyamoto Doichi", hero?.name)
+    }
+
+    @Test
+    fun parsesStandaloneLevelBadgeWithoutMistakingExpForALevel() {
+        assertEquals(60, CaptureParsing.parseProfileLevelBadge("60\nEXP 3,100,000/3,100,000"))
+        assertEquals(0, CaptureParsing.parseProfileLevelBadge("EXP 3,100,000/3,100,000"))
+    }
+
+    @Test
+    fun keepsFullScreenLevelFallbackStrictlyLabelled() {
+        assertEquals(60, CaptureParsing.parseLevel("Miyamoto Doichi  LV 60  EXP 3,100,000/3,100,000"))
+        assertEquals(0, CaptureParsing.parseLevel("Miyamoto Doichi  60  EXP 3,100,000/3,100,000"))
+    }
+
+    @Test
+    fun readsLabelledMightWithoutSelectingExpTotals() {
+        val fullScreen = "LV 60 EXP 3,100,000/3,100,000 Might 1,872,430"
+        assertEquals(1_872_430, CaptureParsing.parseLabeledNumber(fullScreen, "power", "might"))
+    }
+
+    @Test
+    fun readsUnlabelledSkillFractionFallback() {
+        assertEquals(listOf(4 to 5), CaptureParsing.parseFractionPairs("Selected badge 4/5").take(1))
+    }
+
+    @Test
+    fun parsesTheVisibleHeroCardStatLabels() {
+        val profileData = "DMG 5,233    HP 488,159\nDEF 37,882    Squad 220,000"
+        assertEquals(5_233, CaptureParsing.parseLabeledNumber(profileData, "dmg"))
+        assertEquals(488_159, CaptureParsing.parseLabeledNumber(profileData, "hp"))
+        assertEquals(37_882, CaptureParsing.parseLabeledNumber(profileData, "def"))
+        assertEquals(220_000, CaptureParsing.parseLabeledNumber(profileData, "squad"))
+    }
 }
