@@ -57,27 +57,29 @@ class StatsExtractor(private val bitmap: Bitmap) {
         val structuredText = readVisionText(bitmap)
         val fullText = structuredText?.text ?: ocr(bitmap)
         val layoutValues = structuredText?.let { ProfileLayoutReader.read(it, bitmap.width, bitmap.height) }
+        
         val nameText = regionText("hero_name")
         val levelText = regionText("level_exp")
         val powerText = regionText("power_score")
         val classText = regionText("hero_class")
         val skillsText = regionText("skill_icons")
         val statsText = regionText("stats_block")
+        
         val dmgValueText = regionText("dmg_value")
         val hpValueText = regionText("hp_value")
         val defValueText = regionText("def_value")
         val squadValueText = regionText("squad_value")
+        
         val starsBitmap = extractor.crop(regions.first { it.name == "stars" })
         val starsText = ocr(starsBitmap)
 
-        // Prefer the full right-side header read (e.g., "Peter Karelin"); the old crop can
-        // truncate a multi-word name when the capture surface is scaled differently.
         val visibleName = GenericHeroResolver.visibleNameFromPanel(layoutValues?.name ?: nameText)
         val profileTags = extractProfileTags(classText)
         val squadType = profileTags.firstOrNull { it.endsWith("Squad", ignoreCase = true) }.orEmpty()
         val skillPairs = CaptureParsing.parseFractionPairs(skillsText)
             .filter { (_, max) -> max in 1..10 }
             .take(5)
+            
         val skills = if (skillPairs.isNotEmpty()) {
             skillPairs.map { it.first }
         } else {
@@ -86,23 +88,17 @@ class StatsExtractor(private val bitmap: Bitmap) {
 
         val profileLevel = layoutValues?.level
             ?: CaptureParsing.parseProfileLevelBadge(levelText).takeIf { it > 0 }
-            // Full-screen fallback stays strict: it requires an explicit LV or Level label, unlike
-            // the dedicated badge crop where a standalone 1–3 digit number is valid.
             ?: CaptureParsing.parseLevel(fullText)
 
         return GameStats(
             level = profileLevel,
-            // The gold Might value is read from its own crop first. If that crop misses on the
-            // illustrated background, fall back only to an explicitly labelled full-screen value;
-            // never choose the largest number because EXP would win that comparison.
-            power = plausibleNumbers(powerText, 10_000L, 1_000_000_000L).maxOrNull()
+            // Prefer spatially extracted power to avoid mistakenly grabbing roster stats from the left side
+            power = layoutValues?.power ?: plausibleNumbers(powerText, 10_000L, 1_000_000_000L).maxOrNull()
                 ?: CaptureParsing.parseLabeledNumber(fullText, "power", "might").toLong().takeIf { it > 0 }
                 ?: 0L,
             stars = CaptureParsing.parseStars("$starsText\n$nameText")
                 .takeIf { it > 0 } ?: estimateGoldStars(starsBitmap),
             skillLevels = skills,
-            // Prefer the tight labelled rows; use a labelled full-screen fallback only when the
-            // right-side crop misses due to a device scale or an overlay edge.
             dmg = layoutValues?.dmg ?: valueFromCrop(dmgValueText, 100, 10_000_000)
                 ?: labelledValue(statsText, listOf("dmg", "damage", "atk", "attack"), 100, 10_000_000).takeIf { it > 0 }
                 ?: labelledValue(fullText, listOf("dmg", "damage", "atk", "attack"), 100, 10_000_000),
@@ -115,8 +111,6 @@ class StatsExtractor(private val bitmap: Bitmap) {
             squad = layoutValues?.squad ?: valueFromCrop(squadValueText, 1_000, 10_000_000)
                 ?: labelledValue(statsText, listOf("squad", "troops"), 1_000, 10_000_000).takeIf { it > 0 }
                 ?: labelledValue(fullText, listOf("squad", "troops"), 1_000, 10_000_000),
-            // A UI-visible name is the only permitted stored identity. Never substitute a legacy
-            // catalogue match when this field is blank: it can attach a genuine hero to a wrong record.
             detectedHeroName = visibleName,
             squadType = squadType,
             profileTags = profileTags

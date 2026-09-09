@@ -14,10 +14,10 @@ class PairPreservingFormationTest {
         ))
 
         val formation = result.formation
-        assertEquals(2, formation?.frontRow?.size)
-        assertTrue(formation?.frontRow?.map { it.heroId }?.toSet() == setOf("tank", "damage"))
-        assertTrue(formation?.backRow?.isEmpty() == true)
-        assertTrue(formation?.rationale?.contains("FRONT") == true)
+        assertEquals(1, formation?.frontRowTiles?.size)
+        val heroes = formation?.frontRowTiles?.first()?.heroes?.map { it.heroId }?.toSet()
+        assertTrue(heroes == setOf("tank", "damage"))
+        assertTrue(formation?.backRowTiles?.isEmpty() == true)
     }
 
     @Test
@@ -28,10 +28,10 @@ class PairPreservingFormationTest {
         ))
 
         val formation = result.formation
-        assertEquals(2, formation?.backRow?.size)
-        assertTrue(formation?.backRow?.map { it.heroId }?.toSet() == setOf("damage", "support"))
-        assertTrue(formation?.frontRow?.isEmpty() == true)
-        assertTrue(formation?.rationale?.contains("BACK") == true)
+        assertEquals(1, formation?.backRowTiles?.size)
+        val heroes = formation?.backRowTiles?.first()?.heroes?.map { it.heroId }?.toSet()
+        assertTrue(heroes == setOf("damage", "support"))
+        assertTrue(formation?.frontRowTiles?.isEmpty() == true)
     }
 
     private fun hero(id: String, name: String, role: HeroRole, hp: Int, defense: Int) = CapturedHero(

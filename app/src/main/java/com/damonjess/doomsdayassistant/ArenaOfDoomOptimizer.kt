@@ -15,15 +15,14 @@ class ArenaOfDoomOptimizer {
             return createEmptyResult()
         }
 
+        // Broaden candidate pool so we can form up to 10 heroes (5 pairs) easily
         val candidates = reviewedRoster.sortedByDescending { it.combatScore() }
-            .take(min(reviewedRoster.size, MAX_TEAM_CANDIDATES))
+            .take(min(reviewedRoster.size, 20))
 
         val teams = generateTeams(candidates)
         val scoredTeams = teams.map { scoreTeam(it) }
             .sortedByDescending { it.teamScore }
 
-        // A pair recommendation is useful as soon as two Profiles are captured. Do not require a
-        // hardcoded five-hero team or a catalogue-defined composition before giving local advice.
         val bestTeam = scoredTeams.firstOrNull() ?: createPartialTeam(candidates)
         val bestPair = bestTeam.bestPair() ?: generatePairs(candidates).firstOrNull()
 
@@ -50,99 +49,80 @@ class ArenaOfDoomOptimizer {
 
     private fun generateTeams(candidates: List<CapturedHero>): List<ArenaTeam> {
         val teams = mutableListOf<ArenaTeam>()
-        val n = min(candidates.size, 15)
-        val subset = candidates.take(n)
 
-        generateSoloTeams(subset, teams)
-        generateOnePairTeams(subset, teams)
-        generateTwoPairTeams(subset, teams)
-        generateMixedTeams(subset, teams)
+        // Variation 1: Build the absolute best pairs first
+        teams.add(buildTeamGreedy(candidates, skipFirstPair = false))
 
-        return teams.distinctBy { it.allHeroes().map { h -> h.id }.sorted() }
+        // Variation 2: Skip the single best pair to force alternatives
+        if (candidates.size >= 4) {
+            teams.add(buildTeamGreedy(candidates, skipFirstPair = true))
+        }
+
+        // Variation 3: Prioritize high-power individual heroes first
+        teams.add(buildTeamPowerFirst(candidates))
+
+        return teams.filter { it.allHeroes().isNotEmpty() }
+            .distinctBy { team -> team.allHeroes().map { it.id }.sorted().joinToString() }
     }
 
-    private fun generateSoloTeams(heroes: List<CapturedHero>, teams: MutableList<ArenaTeam>) {
-        val combos = combinations(heroes, 5)
-        combos.forEach { combo ->
-            if (isValidTeam(combo)) {
-                teams.add(ArenaTeam(
-                    tile1 = TileAssignment(1, listOf(combo[0])),
-                    tile2 = TileAssignment(2, listOf(combo[1])),
-                    tile3 = TileAssignment(3, listOf(combo[2])),
-                    tile4 = TileAssignment(4, listOf(combo[3])),
-                    tile5 = TileAssignment(5, listOf(combo[4])),
-                    teamScore = 0.0, synergyScore = 0.0, coverageScore = 0.0, pairScore = 0.0
-                ))
+    private fun buildTeamGreedy(heroes: List<CapturedHero>, skipFirstPair: Boolean): ArenaTeam {
+        val available = heroes.toMutableList()
+        val tiles = mutableListOf<TileAssignment>()
+        
+        var allPairs = generatePairs(available)
+        if (skipFirstPair && allPairs.isNotEmpty()) {
+            allPairs = allPairs.drop(1)
+        }
+
+        // Build up to 5 paired tiles
+        for (pair in allPairs) {
+            if (tiles.size >= 5) break
+            if (available.any { it.id == pair.first.id } && available.any { it.id == pair.second.id }) {
+                tiles.add(TileAssignment(tiles.size + 1, listOf(pair.first, pair.second), true))
+                available.removeIf { it.id == pair.first.id || it.id == pair.second.id }
             }
         }
+
+        // Fill remaining tiles with solo heroes (if an odd number of heroes is available)
+        available.sortByDescending { it.combatScore() }
+        for (hero in available) {
+            if (tiles.size >= 5) break
+            tiles.add(TileAssignment(tiles.size + 1, listOf(hero), false))
+        }
+
+        // Pad with empty tiles to avoid crashes
+        while (tiles.size < 5) {
+            tiles.add(TileAssignment(tiles.size + 1, emptyList(), false))
+        }
+
+        return ArenaTeam(tiles[0], tiles[1], tiles[2], tiles[3], tiles[4], 0.0, 0.0, 0.0, 0.0)
     }
 
-    private fun generateOnePairTeams(heroes: List<CapturedHero>, teams: MutableList<ArenaTeam>) {
-        val pairs = generatePairs(heroes)
-        pairs.forEach { pair ->
-            val remaining = heroes.filter { it.id != pair.first.id && it.id != pair.second.id }
-            val soloCombos = combinations(remaining, 3)
-            soloCombos.forEach { solos ->
-                val allHeroes = listOf(pair.first, pair.second) + solos
-                if (isValidTeam(allHeroes)) {
-                    teams.add(ArenaTeam(
-                        tile1 = TileAssignment(1, listOf(pair.first, pair.second), true),
-                        tile2 = TileAssignment(2, listOf(solos[0])),
-                        tile3 = TileAssignment(3, listOf(solos[1])),
-                        tile4 = TileAssignment(4, listOf(solos[2])),
-                        tile5 = TileAssignment(5, emptyList()),
-                        teamScore = 0.0, synergyScore = 0.0, coverageScore = 0.0, pairScore = 0.0
-                    ))
-                }
+    private fun buildTeamPowerFirst(heroes: List<CapturedHero>): ArenaTeam {
+        val available = heroes.sortedByDescending { it.combatScore() }.toMutableList()
+        val tiles = mutableListOf<TileAssignment>()
+        
+        val topGroup = available.take(10).toMutableList()
+        val pairs = generatePairs(topGroup)
+        
+        for (pair in pairs) {
+            if (tiles.size >= 5) break
+            if (topGroup.any { it.id == pair.first.id } && topGroup.any { it.id == pair.second.id }) {
+                tiles.add(TileAssignment(tiles.size + 1, listOf(pair.first, pair.second), true))
+                topGroup.removeIf { it.id == pair.first.id || it.id == pair.second.id }
             }
         }
-    }
-
-    private fun generateTwoPairTeams(heroes: List<CapturedHero>, teams: MutableList<ArenaTeam>) {
-        val pairs = generatePairs(heroes)
-        pairs.forEachIndexed { i, pair1 ->
-            pairs.drop(i + 1).forEach { pair2 ->
-                val pair1Ids = pair1.toList().map { it.id }
-                val pair2Ids = pair2.toList().map { it.id }
-                if (pair1Ids.intersect(pair2Ids).isNotEmpty()) return@forEach
-                val remaining = heroes.filter { it.id !in pair1Ids && it.id !in pair2Ids }
-                if (remaining.isNotEmpty()) {
-                    val solo = remaining.first()
-                    val allHeroes = pair1.toList() + pair2.toList() + listOf(solo)
-                    if (isValidTeam(allHeroes)) {
-                        teams.add(ArenaTeam(
-                            tile1 = TileAssignment(1, listOf(pair1.first, pair1.second), true),
-                            tile2 = TileAssignment(2, listOf(pair2.first, pair2.second), true),
-                            tile3 = TileAssignment(3, listOf(solo)),
-                            tile4 = TileAssignment(4, emptyList()),
-                            tile5 = TileAssignment(5, emptyList()),
-                            teamScore = 0.0, synergyScore = 0.0, coverageScore = 0.0, pairScore = 0.0
-                        ))
-                    }
-                }
-            }
+        
+        for (hero in topGroup) {
+            if (tiles.size >= 5) break
+            tiles.add(TileAssignment(tiles.size + 1, listOf(hero), false))
         }
-    }
-
-    private fun generateMixedTeams(heroes: List<CapturedHero>, teams: MutableList<ArenaTeam>) {
-        val pairs = generatePairs(heroes).take(20)
-        pairs.forEach { pair ->
-            val remaining = heroes.filter { it.id != pair.first.id && it.id != pair.second.id }
-            val solos = remaining.take(3)
-            if (solos.size >= 3) {
-                val allHeroes = listOf(pair.first, pair.second) + solos
-                if (isValidTeam(allHeroes)) {
-                    teams.add(ArenaTeam(
-                        tile1 = TileAssignment(1, listOf(solos[0])),
-                        tile2 = TileAssignment(2, listOf(solos[1])),
-                        tile3 = TileAssignment(3, listOf(pair.first, pair.second), true),
-                        tile4 = TileAssignment(4, listOf(solos[2])),
-                        tile5 = TileAssignment(5, emptyList()),
-                        teamScore = 0.0, synergyScore = 0.0, coverageScore = 0.0, pairScore = 0.0
-                    ))
-                }
-            }
+        
+        while (tiles.size < 5) {
+            tiles.add(TileAssignment(tiles.size + 1, emptyList(), false))
         }
+        
+        return ArenaTeam(tiles[0], tiles[1], tiles[2], tiles[3], tiles[4], 0.0, 0.0, 0.0, 0.0)
     }
 
     private fun generatePairs(heroes: List<CapturedHero>): List<Pair<CapturedHero, CapturedHero>> {
@@ -153,17 +133,6 @@ class ArenaOfDoomOptimizer {
             }
         }
         return pairs.sortedByDescending { PairingEngine.calculatePairScore(it.first, it.second) }
-    }
-
-    private fun isValidTeam(heroes: List<CapturedHero>): Boolean {
-        val roles = heroes.map { it.role }
-        val hasTankOrSupport = roles.any { it == HeroRole.TANK || it == HeroRole.SUPPORT }
-        if (!hasTankOrSupport) return false
-        val hasDamage = roles.any { it == HeroRole.DAMAGE || it == HeroRole.ASSASSIN }
-        if (!hasDamage) return false
-        val roleCounts = roles.groupingBy { it }.eachCount()
-        if (roleCounts.values.any { it > 3 }) return false
-        return true
     }
 
     private fun scoreTeam(team: ArenaTeam): ArenaTeam {
@@ -214,8 +183,6 @@ class ArenaOfDoomOptimizer {
     }
 
     private fun calculateFactionBonus(heroes: List<CapturedHero>): Double {
-        // Generic visual captures do not assert a faction, so a shared neutral placeholder must
-        // never create a fictional faction bonus.
         val knownFactionHeroes = heroes.filterNot { it.heroId.startsWith("scanned_") }
         if (knownFactionHeroes.isEmpty()) return 0.0
         val factionCounts = knownFactionHeroes.groupingBy { it.faction }.eachCount()
@@ -228,24 +195,17 @@ class ArenaOfDoomOptimizer {
         }
     }
 
-    /**
-     * Converts the best five-hero selection into the two-row formation the player can place in
-     * Arena of Doom.  Tanks and durable controllers absorb the opening pressure; ranged damage,
-     * assassins, and supports stay behind them to keep dealing damage and protecting the team.
-     */
     private fun recommendFormation(team: ArenaTeam, recommendedPair: Pair<CapturedHero, CapturedHero>? = null): ArenaFormation? {
         val heroes = team.allHeroes().filter { it.id.isNotBlank() }
         if (heroes.isEmpty()) return null
 
-        // With only the recommended pair available, the game's paired tile must stay together.
-        // Choose the row for the tile as a unit; never split its two heroes between rows.
         if (heroes.size == 2 && recommendedPair != null) {
-            val pair = listOf(recommendedPair.first, recommendedPair.second)
-            val shouldFront = pair.any { it.role == HeroRole.TANK || it.role == HeroRole.CONTROL }
+            val tile = TileAssignment(1, listOf(recommendedPair.first, recommendedPair.second), true)
+            val shouldFront = tile.heroes.any { it.role == HeroRole.TANK || it.role == HeroRole.CONTROL }
             return if (shouldFront) {
-                ArenaFormation(pair, emptyList(), "Keep this pair together in the FRONT row: its tank/control member needs to absorb or disrupt opening pressure.")
+                ArenaFormation(listOf(tile), emptyList(), "Keep this pair together in the FRONT row: its tank/control member needs to absorb or disrupt opening pressure.")
             } else {
-                ArenaFormation(emptyList(), pair, "Keep this pair together in the BACK row: neither hero is a frontline tank/control anchor.")
+                ArenaFormation(emptyList(), listOf(tile), "Keep this pair together in the BACK row: neither hero is a frontline tank/control anchor.")
             }
         }
 
@@ -260,24 +220,29 @@ class ArenaOfDoomOptimizer {
             HeroRole.ASSASSIN -> 40
         }
 
-        // Full teams use paired tiles as indivisible units. A pair is assigned to the front only
-        // when its strongest front priority justifies it; both members then remain in that row.
         val tiles = listOf(team.tile1, team.tile2, team.tile3, team.tile4, team.tile5)
             .filter { it.heroes.any { hero -> hero.id.isNotBlank() } }
-        val frontTileCount = if (heroes.size >= 4) 2 else 1
+            
+        // Arena formation uses 2 slots in the front, 3 slots in the back
+        val frontTileCount = if (tiles.size >= 4) 2 else 1
+        
+        // Sort tiles by the highest front priority of ANY hero in the tile, so the entire pair moves together
         val frontTiles = tiles.sortedWith(
-            compareByDescending<TileAssignment> { tile -> tile.heroes.maxOf { frontPriority(it) } }
+            compareByDescending<TileAssignment> { tile -> tile.heroes.maxOfOrNull { frontPriority(it) } ?: 0 }
                 .thenByDescending { tile -> tile.heroes.sumOf { durability(it) } }
                 .thenByDescending { tile -> tile.tileScore() }
         ).take(frontTileCount)
-        val frontIds = frontTiles.flatMap { it.heroes }.map { it.id }.toSet()
+        
+        val frontTileNumbers = frontTiles.map { it.tileNumber }.toSet()
+        val backTiles = tiles.filterNot { it.tileNumber in frontTileNumbers }
+
         val front = frontTiles.flatMap { it.heroes }
-        val back = tiles.filterNot { tile -> tile.heroes.any { it.id in frontIds } }.flatMap { it.heroes }
+        val back = backTiles.flatMap { it.heroes }
 
         val frontReason = when {
             front.any { it.role == HeroRole.TANK } -> "Tank protection anchors the front row."
             front.any { it.role == HeroRole.CONTROL } -> "Your most durable control hero opens in front to disrupt the enemy."
-            else -> "Your two most durable available heroes protect the back line."
+            else -> "Your most durable available pairs protect the back line."
         }
         val backReason = if (back.any { it.role == HeroRole.SUPPORT }) {
             "Support stays protected while it sustains the damage dealers."
@@ -285,7 +250,7 @@ class ArenaOfDoomOptimizer {
             "Damage heroes remain protected so they can keep attacking."
         }
 
-        return ArenaFormation(front, back, "$frontReason $backReason")
+        return ArenaFormation(frontTiles, backTiles, "$frontReason $backReason")
     }
 
     private fun countRoles(heroes: List<CapturedHero>): Map<HeroRole, Int> {
@@ -294,19 +259,6 @@ class ArenaOfDoomOptimizer {
 
     private fun countFactions(heroes: List<CapturedHero>): Map<Faction, Int> {
         return heroes.groupingBy { it.faction }.eachCount()
-    }
-
-    private fun <T> combinations(list: List<T>, k: Int): List<List<T>> {
-        if (k == 0) return listOf(emptyList())
-        if (list.size < k) return emptyList()
-        if (k == 1) return list.map { listOf(it) }
-        val result = mutableListOf<List<T>>()
-        for (i in 0..list.size - k) {
-            val head = list[i]
-            val tailCombos = combinations(list.subList(i + 1, list.size), k - 1)
-            tailCombos.forEach { result.add(listOf(head) + it) }
-        }
-        return result
     }
 
     private fun createPartialTeam(heroes: List<CapturedHero>): ArenaTeam {

@@ -1,5 +1,14 @@
 package com.damonjess.doomsdayassistant
 
+data class CapturedArmamentsData(
+    val captured: Boolean = false,
+    val squadAtk: Float = 0f,
+    val squadDef: Float = 0f,
+    val lethality: Int = 0,
+    val gearSummary: String = "Gear not captured yet.",
+    val nextUpgrade: String = "Open this hero's Armaments page and tap the capture button."
+)
+
 data class CapturedTalentData(
     val captured: Boolean = false,
     val pointsAvailable: Int = 0,
@@ -30,19 +39,15 @@ data class CapturedHero(
     val power: Long,
     val stats: HeroStats,
     val skillLevels: List<Int>,
-    /** Number on the Profile's labelled Squad row. */
     val squad: Int = 0,
-    /** Profile label such as Infantry Squad, Rider Squad, or Hunter Squad. */
     val squadType: String = "",
-    /** Additional visible Profile tags such as General, Support, or Siege. */
     val profileTags: List<String> = emptyList(),
     val profileCaptured: Boolean = true,
-    /** True only after every Profile field has been presented for review and saved by the user. */
     val profileVerified: Boolean = true,
-    /** Private app-storage path to the Profile screenshot reviewed for this record. */
     val profileEvidencePath: String = "",
     val talent: CapturedTalentData = CapturedTalentData(),
     val capturedSkills: List<CapturedSkillData> = emptyList(),
+    val armaments: CapturedArmamentsData = CapturedArmamentsData(),
     val capturedAt: Long = System.currentTimeMillis(),
     val isMaxed: Boolean = false
 ) {
@@ -74,6 +79,7 @@ data class CapturedHero(
         add(if (profileVerified) "Reviewed Profile" else "Unreviewed Profile")
         if (talent.captured) add("Talent")
         if (capturedSkills.isNotEmpty()) add("Skills ${capturedSkills.size}")
+        if (armaments.captured) add("Armaments")
     }.joinToString(" • ")
 
     fun displayString(): String {
@@ -115,16 +121,14 @@ data class TileAssignment(
     val heroes: List<CapturedHero>,
     val isPaired: Boolean = heroes.size == 2
 ) {
-    // Optimizer candidates may leave unused tiles empty when testing pair/group layouts.
-    // Empty tiles are filtered before display and must not crash Arena calculation.
     init { require(heroes.size in 0..2) { "Tile must have at most 2 heroes" } }
     fun tilePower(): Long = heroes.sumOf { it.power }
     fun tileScore(): Double = heroes.sumOf { it.combatScore() }
 }
 
 data class ArenaFormation(
-    val frontRow: List<CapturedHero>,
-    val backRow: List<CapturedHero>,
+    val frontRowTiles: List<TileAssignment>,
+    val backRowTiles: List<TileAssignment>,
     val rationale: String
 )
 

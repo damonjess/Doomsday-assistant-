@@ -66,8 +66,8 @@ class GenericHeroResolverTest {
 
         val result = ArenaOfDoomOptimizer().optimize(listOf(front, back))
         assertEquals(setOf("Tank", "Damage"), setOf(result.bestPair.first.name, result.bestPair.second.name))
-        assertEquals(setOf("Tank", "Damage"), result.formation?.frontRow?.map { it.name }?.toSet())
-        assertTrue(result.formation?.backRow?.isEmpty() == true)
+        assertEquals(setOf("Tank", "Damage"), result.formation?.frontRowTiles?.flatMap { it.heroes }?.map { it.name }?.toSet())
+        assertTrue(result.formation?.backRowTiles?.isEmpty() == true)
     }
 
     private fun captured(

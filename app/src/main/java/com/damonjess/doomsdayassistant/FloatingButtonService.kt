@@ -241,6 +241,16 @@ class FloatingButtonService : Service() {
                 })
                 true
             }
+            menu.add("Start Speedup Scan").setOnMenuItemClickListener {
+                requestCapture(ScreenCaptureService.MODE_SCAN_INVENTORY)
+                true
+            }
+            menu.add("Stop Speedup Scan").setOnMenuItemClickListener {
+                startService(Intent(this@FloatingButtonService, ScreenCaptureService::class.java).apply {
+                    action = ScreenCaptureService.ACTION_STOP_INVENTORY
+                })
+                true
+            }
             menu.add("Close Assistant").setOnMenuItemClickListener {
                 stopCaptureService()
                 stopSelf()

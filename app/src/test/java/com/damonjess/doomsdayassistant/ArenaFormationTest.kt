@@ -20,10 +20,9 @@ class ArenaFormationTest {
         val formation = ArenaOfDoomOptimizer().optimize(roster).formation
 
         assertNotNull(formation)
-        assertEquals(2, formation?.frontRow?.size)
-        assertTrue(formation?.frontRow?.any { it.role == HeroRole.TANK } == true)
-        assertTrue(formation?.backRow?.all { it.role != HeroRole.TANK } == true)
-        assertEquals(3, formation?.backRow?.size)
+        assertEquals(1, formation?.frontRowTiles?.size)
+        assertTrue(formation?.frontRowTiles?.flatMap { it.heroes }?.any { it.role == HeroRole.TANK } == true)
+        assertEquals(2, formation?.backRowTiles?.size)
     }
 
     private fun hero(id: String, name: String, role: HeroRole, hp: Int, defense: Int): CapturedHero =

@@ -1,5 +1,6 @@
 package com.damonjess.doomsdayassistant
 
+import android.R
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -33,6 +34,8 @@ class ScreenCaptureService : Service() {
     private lateinit var storage: HeroCaptureStorage
     private var isInitialized = false
     @Volatile private var captureInProgress = false
+    private var inventorySession: InventoryScannerSession? = null
+    private var isScanningInventory = false
 
     companion object {
         const val EXTRA_MODE = "capture_mode"
@@ -40,6 +43,8 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP = "com.damonjess.doomsdayassistant.STOP_CAPTURE"
         const val MODE_ANALYZE = "analyze"
         const val MODE_SAVE_ARENA = "save_arena"
+        const val MODE_SCAN_INVENTORY = "scan_inventory"
+        const val ACTION_STOP_INVENTORY = "com.damonjess.doomsdayassistant.STOP_INVENTORY"
         private const val NOTIF_ID = 1337
         private const val CHANNEL_ID = "doomsday_capture"
     }
@@ -50,14 +55,19 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Android can restart a sticky foreground service with a null intent after a process crash.
-        // A media-projection FGS cannot be recreated without a fresh user-approved projection token.
         if (intent == null) {
             stopSelf()
             return START_NOT_STICKY
         }
         if (intent.action == ACTION_STOP) {
             stopMe()
+            return START_NOT_STICKY
+        }
+        if (intent.action == ACTION_STOP_INVENTORY) {
+            isScanningInventory = false
+            inventorySession = null
+            CaptureStatusOverlayService.show(this, "Inventory Scan Stopped")
+            FloatingButtonService.notifyCaptureFinished()
             return START_NOT_STICKY
         }
 
@@ -70,7 +80,6 @@ class ScreenCaptureService : Service() {
         val mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_ANALYZE
         Log.d("DoomsdayCapture", "Service command received. Action: ${intent?.action}, Mode: $mode")
 
-        // Lazy-init MediaProjection once per session
         if (ScreenCaptureState.mediaProjection == null) {
             val rc = ScreenCaptureState.resultCode
             val d = ScreenCaptureState.data
@@ -80,12 +89,11 @@ class ScreenCaptureService : Service() {
                 return START_NOT_STICKY
             }
             try {
-                val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 ScreenCaptureState.mediaProjection = mgr.getMediaProjection(rc, d)
                 toast("🎥 Screen capture ready")
             } catch (e: Exception) {
                 Log.e("DoomsdayCapture", "Failed to get MediaProjection: ${e.message}", e)
-                // Token already used, stale, or SecurityException (missing FGS type)
                 ScreenCaptureState.mediaProjection = null
                 ScreenCaptureState.resultCode = 0
                 ScreenCaptureState.data = null
@@ -100,78 +108,133 @@ class ScreenCaptureService : Service() {
         }
 
         if (intent?.action == ACTION_CAPTURE) {
-            if (captureInProgress) {
-                status("Still reading the previous page — please wait")
-                return START_STICKY
-            }
-            captureInProgress = true
-            val worker = HandlerThread("DoomsdayCapture", Process.THREAD_PRIORITY_BACKGROUND)
-            worker.start()
-            val bg = Handler(worker.looper)
-            bg.post {
-                try {
-                    // Allow Doomsday's hero panel and its numbers to finish redrawing after a new hero is selected.
-                    Thread.sleep(350)
-                    val bitmap = captureScreenWithRetry()
-                    if (bitmap != null) {
-                        Log.d("DoomsdayCapture", "Bitmap captured: ${bitmap.width}x${bitmap.height}")
-                        status("Reading page…")
-                        
-                        // One capture button keeps the staged workflow, but a Profile is never
-                        // auto-saved from OCR. The full image is retained locally and each proposed
-                        // field is reviewed before it becomes an Arena input.
-                        val stats = StatsExtractor(bitmap).extract()
-                        val detectedScreen = ScreenTypeDetector().detectScreen(bitmap)
-                        when (detectedScreen.screenType) {
-                            ScreenType.HERO_PROFILE -> {
-                                val evidencePath = ProfileEvidenceStore.save(this@ScreenCaptureService, bitmap)
-                                if (evidencePath == null) {
-                                    status("Could not retain the Profile image — tap capture again")
-                                } else {
-                                    requestHeroConfirmation(stats, evidencePath)
-                                    status("Review the captured Profile before saving it")
-                                }
-                            }
-                            ScreenType.TALENT_TREE -> {
-                                val savedHero = storage.saveTalentForActive(
-                                    TalentScreenAnalyzer().analyze(bitmap, detectedScreen.rawText)
-                                )
-                                status(if (savedHero != null) {
-                                    "Saved ${savedHero.name} Talent Tree — open Skills next"
-                                } else {
-                                    "Save a reviewed Hero Profile first"
-                                })
-                            }
-                            ScreenType.SKILLS_DETAIL -> {
-                                val savedHero = storage.saveSkillForActive(
-                                    SkillsScreenAnalyzer().analyze(bitmap, detectedScreen.rawText)
-                                )
-                                status(if (savedHero != null) {
-                                    "Saved ${savedHero.name} skill — capture another or open Arena"
-                                } else {
-                                    "Save a reviewed Hero Profile first"
-                                })
-                            }
-                            else -> status("Open a Hero Profile, Talent Tree, or Skills page first")
-                        }
-                    } else {
-                        Log.e("DoomsdayCapture", "Bitmap capture failed")
-                        status("Capture failed — tap the button again")
+            when (mode) {
+                MODE_SCAN_INVENTORY -> {
+                    if (!isScanningInventory) {
+                        isScanningInventory = true
+                        inventorySession = InventoryScannerSession()
+                        startContinuousInventoryScan()
                     }
-                } catch (e: Exception) {
-                    Log.e("DoomsdayCapture", "Capture error", e)
-                    status("Capture error — button remains ready")
-                } finally {
-                    captureInProgress = false
-                    worker.quitSafely()
-                    // Clear the original button's busy state directly. Do not restart the overlay
-                    // service here: a service restart can produce a second WindowManager overlay.
                     FloatingButtonService.notifyCaptureFinished()
+                }
+                else -> {
+                    if (captureInProgress) {
+                        status("Still reading the previous page — please wait")
+                        return START_STICKY
+                    }
+                    captureInProgress = true
+                    val worker = HandlerThread("DoomsdayCapture", Process.THREAD_PRIORITY_BACKGROUND)
+                    worker.start()
+                    val bg = Handler(worker.looper)
+                    bg.post {
+                        var rawBitmap: Bitmap? = null
+                        var croppedBitmap: Bitmap? = null
+                        try {
+                            Thread.sleep(350)
+                            rawBitmap = captureScreenWithRetry()
+                            if (rawBitmap != null) {
+                                // CRITICAL FIX: Trim off black letterbox borders before the analyzer runs
+                                // so the screen percentages align with the actual game UI.
+                                croppedBitmap = ProfileEvidenceStore.cropGameSurface(rawBitmap)
+                                
+                                Log.d("DoomsdayCapture", "Bitmap captured and cropped: ${croppedBitmap.width}x${croppedBitmap.height}")
+                                status("Reading page…")
+                                
+                                val stats = StatsExtractor(croppedBitmap).extract()
+                                val detectedScreen = ScreenTypeDetector().detectScreen(croppedBitmap)
+                                when (detectedScreen.screenType) {
+                                    ScreenType.HERO_PROFILE -> {
+                                        val evidencePath = ProfileEvidenceStore.save(this@ScreenCaptureService, croppedBitmap)
+                                        if (evidencePath == null) {
+                                            status("Could not retain the Profile image — tap capture again")
+                                        } else {
+                                            requestHeroConfirmation(stats, evidencePath)
+                                            status("Review the captured Profile before saving it")
+                                        }
+                                    }
+                                    ScreenType.TALENT_TREE -> {
+                                        val savedHero = storage.saveTalentForActive(
+                                            TalentScreenAnalyzer().analyze(croppedBitmap, detectedScreen.rawText)
+                                        )
+                                        status(if (savedHero != null) {
+                                            "Saved ${savedHero.name} Talent Tree — open Skills next"
+                                        } else {
+                                            "Save a reviewed Hero Profile first"
+                                        })
+                                    }
+                                    ScreenType.SKILLS_DETAIL -> {
+                                        val savedHero = storage.saveSkillForActive(
+                                            SkillsScreenAnalyzer().analyze(croppedBitmap, detectedScreen.rawText)
+                                        )
+                                        status(if (savedHero != null) {
+                                            "Saved ${savedHero.name} skill — capture another or open Arena"
+                                        } else {
+                                            "Save a reviewed Hero Profile first"
+                                        })
+                                    }
+                                    ScreenType.ARMAMENTS -> {
+                                        val savedHero = storage.saveArmamentsForActive(
+                                            ArmamentsScreenAnalyzer().analyze(croppedBitmap, detectedScreen.rawText)
+                                        )
+                                        status(if (savedHero != null) {
+                                            "Saved ${savedHero.name} Armaments"
+                                        } else {
+                                            "Save a reviewed Hero Profile first"
+                                        })
+                                    }
+                                    else -> status("Open a Hero Profile, Talent Tree, Skills, or Armaments page first")
+                                }
+                            } else {
+                                Log.e("DoomsdayCapture", "Bitmap capture failed")
+                                status("Capture failed — tap the button again")
+                            }
+                        } catch (e: Exception) {
+                            Log.e("DoomsdayCapture", "Capture error", e)
+                            status("Capture error — button remains ready")
+                        } finally {
+                            // Clean up bitmaps to free memory
+                            if (rawBitmap != null && rawBitmap !== croppedBitmap) {
+                                rawBitmap.recycle()
+                            }
+                            captureInProgress = false
+                            worker.quitSafely()
+                            FloatingButtonService.notifyCaptureFinished()
+                        }
+                    }
                 }
             }
         }
 
         return START_NOT_STICKY
+    }
+
+    private fun startContinuousInventoryScan() {
+        val worker = HandlerThread("InventoryScanner", Process.THREAD_PRIORITY_BACKGROUND)
+        worker.start()
+        val bg = Handler(worker.looper)
+
+        val scanRunnable = object : Runnable {
+            override fun run() {
+                if (!isScanningInventory) {
+                    worker.quitSafely()
+                    return
+                }
+
+                val bitmap = captureScreen() // Use raw uncropped screen for inventory
+                if (bitmap != null) {
+                    val currentTotalStr = inventorySession?.processFrame(bitmap) ?: "0m"
+                    // Show live updating total
+                    status("Total Speedups: $currentTotalStr\n(Scroll slowly...)")
+                    bitmap.recycle()
+                }
+
+                // Schedule next frame in 800ms
+                if (isScanningInventory) {
+                    bg.postDelayed(this, 800)
+                }
+            }
+        }
+        bg.post(scanRunnable)
     }
 
     private fun initProjection() {
@@ -181,21 +244,16 @@ class ScreenCaptureService : Service() {
             return
         }
 
-        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val metrics = DisplayMetrics()
         wm.defaultDisplay.getRealMetrics(metrics)
         val w = metrics.widthPixels
         val h = metrics.heightPixels
         val density = metrics.densityDpi
 
-        // One-time registration of the mandatory callback for Android 14+
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 Log.d("DoomsdayCapture", "MediaProjection session stopped")
-                
-                // The OS killed this session — fully clear state so the
-                // next attempt shows "start the assistant" instead of
-                // trying to reuse a dead token.
                 ScreenCaptureState.mediaProjection = null
                 ScreenCaptureState.resultCode = 0
                 ScreenCaptureState.data = null
@@ -229,8 +287,6 @@ class ScreenCaptureService : Service() {
     }
 
     private fun captureScreen(): Bitmap? {
-        // acquireLatestImage can be empty immediately after creating the virtual display.
-        // The caller retries briefly so a normal first tap produces a real frame.
         val image = imageReader?.acquireLatestImage() ?: return null
         try {
             val planes = image.planes
@@ -251,14 +307,9 @@ class ScreenCaptureService : Service() {
         }
     }
 
-
     private fun requestHeroConfirmation(stats: StatsExtractor.GameStats, evidencePath: String) {
         mainHandler.post {
-            // Stop any legacy overlay review from an earlier session before showing the normal
-            // activity. A pending draft must never cover another application.
             stopService(Intent(this@ScreenCaptureService, HeroPickerOverlay::class.java))
-            // Use a normal activity rather than an application-overlay form. This lets Home and
-            // Back behave normally and prevents a suspended review from covering other apps.
             val reviewIntent = Intent(this@ScreenCaptureService, ProfileReviewActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra("level", stats.level)
@@ -291,7 +342,7 @@ class ScreenCaptureService : Service() {
         return builder
             .setContentTitle("Doomsday Assistant")
             .setContentText("Active")
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setSmallIcon(R.drawable.ic_menu_camera)
             .setOngoing(true)
             .build()
     }

@@ -113,29 +113,37 @@ class ArenaOfDoomActivity : AppCompatActivity() {
             if (roster.size == 2) {
                 addResultHeader("PAIR ROW PLACEMENT")
                 val formation = result.formation
-                if (formation != null && formation.frontRow.size == 2) {
-                    addResultText("Place BOTH paired heroes in the FRONT row: ${formation.frontRow.joinToString(" + ") { it.name }}")
-                } else if (formation != null && formation.backRow.size == 2) {
-                    addResultText("Place BOTH paired heroes in the BACK row: ${formation.backRow.joinToString(" + ") { it.name }}")
+                if (formation != null && formation.frontRowTiles.isNotEmpty()) {
+                    addResultText("Place BOTH paired heroes in the FRONT row: ${formation.frontRowTiles.first().heroes.joinToString(" + ") { it.name }}")
+                } else if (formation != null && formation.backRowTiles.isNotEmpty()) {
+                    addResultText("Place BOTH paired heroes in the BACK row: ${formation.backRowTiles.first().heroes.joinToString(" + ") { it.name }}")
                 }
                 formation?.rationale?.let { addResultText(it) }
                 addResultText("Add more heroes for a larger formation; paired heroes will remain together in one row.")
             } else if (result.topTeams.isEmpty()) {
                 addResultHeader("FORMATION ADVICE")
-                addResultText("Your best pair is shown above. Add more heroes for a larger formation; every paired tile remains together in one row.")
+                addResultText("Your best pair is shown above. Add more heroes for a larger formation.")
             } else {
                 val bestTeam = result.bestOverallTeam
                 addResultHeader("BEST ARENA FORMATION")
+                val heroCount = bestTeam.allHeroes().filter { it.id.isNotBlank() }.size
                 addResultText(
                     "Score: ${bestTeam.teamScore.toInt()}/100 | " +
-                        "Synergy: ${bestTeam.synergyScore.toInt()} | Coverage: ${bestTeam.coverageScore.toInt()}"
+                        "Synergy: ${bestTeam.synergyScore.toInt()} | Heroes: $heroCount/10"
                 )
                 result.formation?.let { formation ->
-                    addResultHeader("FRONT ROW")
-                    addResultText(formation.frontRow.joinToString("  •  ") { hero -> "${hero.name} (${hero.role})" })
-                    addResultHeader("BACK ROW")
-                    addResultText(formation.backRow.joinToString("  •  ") { hero -> "${hero.name} (${hero.role})" })
-                    addResultText(formation.rationale)
+                    addResultHeader("FRONT ROW (2 Tiles max)")
+                    if (formation.frontRowTiles.isEmpty()) addResultText("None")
+                    formation.frontRowTiles.forEach { tile ->
+                        addResultText("🛡️ " + tile.heroes.joinToString(" + ") { "${it.name} (${it.role})" })
+                    }
+                    
+                    addResultHeader("BACK ROW (3 Tiles max)")
+                    if (formation.backRowTiles.isEmpty()) addResultText("None")
+                    formation.backRowTiles.forEach { tile ->
+                        addResultText("🎯 " + tile.heroes.joinToString(" + ") { "${it.name} (${it.role})" })
+                    }
+                    addResultText("\n" + formation.rationale)
                 }
             }
 
@@ -144,8 +152,6 @@ class ArenaOfDoomActivity : AppCompatActivity() {
                 addResultText("$role: $count")
             }
         } catch (error: Exception) {
-            // Keep the user on the Arena screen and show an actionable error instead of allowing an
-            // unhandled failure to return them to the launcher activity.
             showMessage("The full-team calculation could not finish. Your saved heroes remain safe. Try the best pair after re-opening Arena.")
         } finally {
             optimizeButton.isEnabled = roster.size >= 2

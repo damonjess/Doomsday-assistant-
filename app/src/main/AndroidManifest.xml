@@ -27,6 +27,16 @@
             android:label="Arena of Doom"
             android:theme="@style/Theme.AppCompat.Light.DarkActionBar" />
 
+        <activity android:name=".MarchOptimizerActivity"
+            android:exported="false"
+            android:label="March Optimizer"
+            android:theme="@style/Theme.AppCompat.Light.DarkActionBar" />
+
+        <activity android:name=".ArmoryActivity"
+            android:exported="false"
+            android:label="Armory Planner"
+            android:theme="@style/Theme.AppCompat.Light.DarkActionBar" />
+
         <activity android:name=".HeroAnalysisActivity"
             android:exported="false"
             android:label="Hero Analysis"

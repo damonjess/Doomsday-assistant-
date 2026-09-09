@@ -89,6 +89,30 @@ class HeroCaptureStorage(context: Context) {
         return updated
     }
 
+    fun saveArmamentsForActive(analysis: ArmamentsScreenAnalyzer.ArmamentsAnalysis): CapturedHero? {
+        val active = getActiveHero()?.takeIf { it.profileVerified } ?: return null
+        
+        val summary = if (analysis.gearSlots.isEmpty()) "No gear detected." else 
+            analysis.gearSlots.joinToString(", ") { "${it.position} (${it.rarity})" }
+            
+        val next = analysis.recommendations.firstOrNull { it.contains("Upgrade", true) || it.contains("Equip", true) }
+            ?: analysis.recommendations.lastOrNull()
+            ?: "Capture this page again for upgrade priorities."
+            
+        val updated = active.copy(
+            armaments = CapturedArmamentsData(
+                captured = true,
+                squadAtk = analysis.attributes.squadAtk,
+                squadDef = analysis.attributes.squadDef,
+                lethality = analysis.attributes.lethality,
+                gearSummary = summary,
+                nextUpgrade = next
+            )
+        )
+        replaceHero(updated)
+        return updated
+    }
+
     private fun replaceHero(hero: CapturedHero) {
         val roster = getAllHeroes().toMutableList()
         val index = roster.indexOfFirst { it.heroId == hero.heroId }
@@ -159,6 +183,14 @@ class HeroCaptureStorage(context: Context) {
                 put("fragmentsOwned", skill.fragmentsOwned); put("next", skill.nextUpgrade)
             }) }
         })
+        put("armaments", JSONObject().apply {
+            put("captured", hero.armaments.captured)
+            put("squadAtk", hero.armaments.squadAtk.toDouble())
+            put("squadDef", hero.armaments.squadDef.toDouble())
+            put("lethality", hero.armaments.lethality)
+            put("summary", hero.armaments.gearSummary)
+            put("next", hero.armaments.nextUpgrade)
+        })
     }
 
     private fun jsonToHero(obj: JSONObject): CapturedHero {
@@ -184,6 +216,15 @@ class HeroCaptureStorage(context: Context) {
                 )
             }
         } ?: emptyList()
+        val armJson = obj.optJSONObject("armaments")
+        val armaments = CapturedArmamentsData(
+            captured = armJson?.optBoolean("captured", false) ?: false,
+            squadAtk = armJson?.optDouble("squadAtk", 0.0)?.toFloat() ?: 0f,
+            squadDef = armJson?.optDouble("squadDef", 0.0)?.toFloat() ?: 0f,
+            lethality = armJson?.optInt("lethality", 0) ?: 0,
+            gearSummary = armJson?.optString("summary", "Gear not captured yet.") ?: "Gear not captured yet.",
+            nextUpgrade = armJson?.optString("next", "Capture this hero's Armaments page.") ?: "Capture this hero's Armaments page."
+        )
         return CapturedHero(
             id = obj.getString("id"), heroId = obj.getString("heroId"), name = obj.getString("name"),
             rarity = safeValueOf(obj.optString("rarity"), HeroRarity.COMMON),
@@ -200,7 +241,7 @@ class HeroCaptureStorage(context: Context) {
             // Treat those as unreviewed rather than allowing earlier OCR errors into Arena scoring.
             profileVerified = obj.optBoolean("profileVerified", false),
             profileEvidencePath = obj.optString("profileEvidencePath", ""),
-            talent = talent, capturedSkills = skillData,
+            talent = talent, capturedSkills = skillData, armaments = armaments,
             capturedAt = obj.optLong("capturedAt", System.currentTimeMillis()), isMaxed = obj.optBoolean("isMaxed", false)
         )
     }
