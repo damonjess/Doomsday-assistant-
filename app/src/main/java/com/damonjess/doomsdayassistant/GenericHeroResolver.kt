@@ -15,16 +15,19 @@ object GenericHeroResolver {
     )
 
     fun visibleNameFromPanel(panelText: String): String {
-        val uiLabels = setOf(
-            "infantry squad", "hunter squad", "rider squad", "general", "skills",
-            "leader", "cooperation", "battle", "adventure", "strategy", "comment",
-            "chronicles", "might", "hero talent", "skill", "level", "exp"
+        val stopPatterns = listOf(
+            "infantry", "hunter", "rider", "squad", "general", "skill",
+            "leader", "cooperat", "battle", "adventure", "strategy", "comment",
+            "chronicles", "might", "talent", "level", "exp", "support",
+            "damage", "control", "siege", "lv", "hp", "dmg", "def"
         )
         return panelText.lineSequence()
             .map { it.trim().replace(Regex("""[^\p{L}\p{N}' -]"""), " ").trim() }
+            .takeWhile { line ->
+                stopPatterns.none { stop -> line.contains(stop, ignoreCase = true) }
+            }
             .filter { line ->
-                line.length in 3..48 && line.any(Char::isLetter) &&
-                    uiLabels.none { label -> line.equals(label, ignoreCase = true) || line.contains(label, ignoreCase = true) }
+                line.length in 3..48 && line.any(Char::isLetter)
             }
             // The dedicated Profile panel renders title followed by hero name.
             .lastOrNull()

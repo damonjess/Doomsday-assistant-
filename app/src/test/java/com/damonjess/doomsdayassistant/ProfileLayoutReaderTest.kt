@@ -33,4 +33,31 @@ class ProfileLayoutReaderTest {
         assertEquals(null, values.dmg)
         assertEquals(61_531, values.hp)
     }
+
+    @Test
+    fun `extracts profile tags from wrapped text`() {
+        val tags = StatsExtractor.extractProfileTags("Leader\nCooperati\non\nSupport")
+        assertEquals(listOf("Leader", "Cooperation", "Support"), tags)
+    }
+
+    @Test
+    fun `parses glued stat labels without spaces`() {
+        val values = ProfileLayoutReader.parseRecognizedRows(
+            listOf(
+                "DMG5,950 HP322,831",
+                "DEF37,564 Squad Capacity226,000"
+            )
+        )
+
+        assertEquals(5_950, values.dmg)
+        assertEquals(322_831, values.hp)
+        assertEquals(37_564, values.def)
+        assertEquals(226_000, values.squad)
+    }
+
+    @Test
+    fun `prefers power value over nearby time text`() {
+        val power = StatsExtractor.valueFromCrop("918,590\n50 days", 10_000, 1_000_000_000)
+        assertEquals(918_590, power)
+    }
 }

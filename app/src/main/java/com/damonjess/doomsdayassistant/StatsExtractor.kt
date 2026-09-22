@@ -23,6 +23,18 @@ class StatsExtractor(private val bitmap: Bitmap) {
                 .mapNotNull { it.value.filter(Char::isDigit).toLongOrNull() }
                 .firstOrNull { it in minimum.toLong()..maximum.toLong() }
                 ?.toInt()
+
+        internal fun extractProfileTags(text: String): List<String> {
+            val knownTags = listOf(
+                "Infantry Squad", "Rider Squad", "Hunter Squad", "General", "Leader",
+                "Cooperation", "Siege", "Support", "Damage", "Control", "Skills"
+            )
+            val compactText = text.filter(Char::isLetter).lowercase()
+            return knownTags.filter { tag ->
+                val compactTag = tag.filter(Char::isLetter).lowercase()
+                compactText.contains(compactTag)
+            }
+        }
     }
 
     data class GameStats(
@@ -73,7 +85,9 @@ class StatsExtractor(private val bitmap: Bitmap) {
         val starsBitmap = extractor.crop(regions.first { it.name == "stars" })
         val starsText = ocr(starsBitmap)
 
-        val visibleName = GenericHeroResolver.visibleNameFromPanel(layoutValues?.name ?: nameText)
+        val layoutName = layoutValues?.name?.takeIf { it.isNotBlank() }
+        val visibleName = GenericHeroResolver.visibleNameFromPanel(layoutName ?: nameText)
+            .ifBlank { GenericHeroResolver.visibleNameFromPanel(nameText) }
         val profileTags = extractProfileTags(classText)
         val squadType = profileTags.firstOrNull { it.endsWith("Squad", ignoreCase = true) }.orEmpty()
         val skillPairs = CaptureParsing.parseFractionPairs(skillsText)
@@ -115,14 +129,6 @@ class StatsExtractor(private val bitmap: Bitmap) {
             squadType = squadType,
             profileTags = profileTags
         )
-    }
-
-    private fun extractProfileTags(text: String): List<String> {
-        val knownTags = listOf(
-            "Infantry Squad", "Rider Squad", "Hunter Squad", "General", "Leader",
-            "Cooperation", "Siege", "Support", "Damage", "Control", "Skills"
-        )
-        return knownTags.filter { tag -> text.contains(tag, ignoreCase = true) }
     }
 
     private fun labelledValue(text: String, labels: List<String>, minimum: Int, maximum: Int): Int {

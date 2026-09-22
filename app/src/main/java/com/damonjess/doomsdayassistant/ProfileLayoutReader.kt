@@ -59,7 +59,7 @@ object ProfileLayoutReader {
         searchBelow: Boolean = false
     ): Long? {
         val labelPattern = labels.joinToString("|") { Regex.escape(it) }
-        val labelRegex = Regex("""\b(?:$labelPattern)\b""", RegexOption.IGNORE_CASE)
+        val labelRegex = Regex("""\b(?:$labelPattern)(?![a-zA-Z])""", RegexOption.IGNORE_CASE)
 
         lines.forEach { line ->
             val match = labelRegex.find(line.text)
@@ -108,9 +108,10 @@ object ProfileLayoutReader {
             .firstOrNull { it in minimum..maximum }
 
     private fun findHeroName(lines: List<LocatedLine>): String? {
-        val excluded = setOf(
+        val stopPatterns = listOf(
             "leader", "general", "support", "damage", "control", "siege", "attack",
-            "skills", "strategy", "comment", "chronicles", "hero talent", "skill", "might", "exp"
+            "skills", "skill", "strategy", "comment", "chronicles", "hero talent", "talent",
+            "might", "exp", "cooperat", "infantry", "hunter", "rider", "squad", "battle", "adventure"
         )
         val statOrLevel = Regex("""\b(?:lv|level|exp|dmg|hp|def|squad)\b""", RegexOption.IGNORE_CASE)
         val headerBottom = lines.filter { statOrLevel.containsMatchIn(it.text) }
@@ -122,7 +123,7 @@ object ProfileLayoutReader {
                 val clean = line.text.trim()
                 clean.length in 3..40 &&
                     clean.count(Char::isLetter) >= 3 &&
-                    clean.lowercase() !in excluded &&
+                    stopPatterns.none { stop -> clean.contains(stop, ignoreCase = true) } &&
                     !statOrLevel.containsMatchIn(clean)
             }
             .sortedByDescending { it.bounds.centerY() }
@@ -143,7 +144,7 @@ object ProfileLayoutReader {
 
     private fun valueForTextRows(rows: List<String>, labels: List<String>, minimum: Int, maximum: Int): Int? {
         val labelPattern = labels.joinToString("|") { Regex.escape(it) }
-        val labelRegex = Regex("""\b(?:$labelPattern)\b""", RegexOption.IGNORE_CASE)
+        val labelRegex = Regex("""\b(?:$labelPattern)(?![a-zA-Z])""", RegexOption.IGNORE_CASE)
         return rows.asSequence().mapNotNull { row ->
             val match = labelRegex.find(row) ?: return@mapNotNull null
             standaloneNumberLong(row.substring(match.range.last + 1), minimum.toLong(), maximum.toLong())?.toInt()

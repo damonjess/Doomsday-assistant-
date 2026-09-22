@@ -13,8 +13,8 @@ class ScreenRegionExtractor(private val bitmap: Bitmap) {
     fun getHeroProfileRegions(): List<Region> = listOf(
         // Expanded width and height ranges to be much more forgiving 
         // for devices that scale the UI differently.
-        Region("hero_name", pctRect(0.55, 0.050, 0.99, 0.250), "Hero title + full visible name"),
-        Region("hero_class", pctRect(0.62, 0.190, 0.96, 0.295), "Squad type and role tags"),
+        Region("hero_name", pctRect(0.55, 0.050, 0.99, 0.215), "Hero title + full visible name"),
+        Region("hero_class", pctRect(0.55, 0.180, 0.99, 0.320), "Squad type and role tags"),
         Region("stars", pctRect(0.55, 0.240, 0.95, 0.420), "Entire gold star rating"),
         Region("level_exp", pctRect(0.62, 0.340, 0.96, 0.505), "Full level badge + EXP"),
         Region("stats_block", pctRect(0.62, 0.475, 0.99, 0.605), "DMG / HP / DEF / Squad labelled rows"),

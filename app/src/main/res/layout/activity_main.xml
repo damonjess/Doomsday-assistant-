@@ -87,17 +87,6 @@
         android:textColor="#ffffff"
         android:padding="16dp"
         android:textStyle="bold"
-        android:layout_marginBottom="12dp" />
-
-    <Button
-        android:id="@+id/armory_button"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="🛡️ Armory Planner"
-        android:backgroundTint="#2d4059"
-        android:textColor="#ffffff"
-        android:padding="16dp"
-        android:textStyle="bold"
         android:layout_marginBottom="24dp" />
 
     <TextView

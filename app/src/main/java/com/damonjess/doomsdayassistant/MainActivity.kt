@@ -23,7 +23,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var resumeDraftButton: Button
     private lateinit var arenaButton: Button
     private lateinit var marchOptimizerButton: Button
-    private lateinit var armoryButton: Button
 
     private lateinit var storage: HeroCaptureStorage
     private lateinit var drafts: ProfileReviewDraftStore
@@ -38,7 +37,6 @@ class MainActivity : AppCompatActivity() {
         resumeDraftButton = findViewById(R.id.resume_draft_button)
         arenaButton = findViewById(R.id.arena_button)
         marchOptimizerButton = findViewById(R.id.march_optimizer_button)
-        armoryButton = findViewById(R.id.armory_button)
 
         storage = HeroCaptureStorage(this)
         drafts = ProfileReviewDraftStore(this)
@@ -73,10 +71,6 @@ class MainActivity : AppCompatActivity() {
 
         marchOptimizerButton.setOnClickListener {
             startActivity(Intent(this, MarchOptimizerActivity::class.java))
-        }
-
-        armoryButton.setOnClickListener {
-            startActivity(Intent(this, ArmoryActivity::class.java))
         }
     }
 

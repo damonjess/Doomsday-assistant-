@@ -20,6 +20,12 @@ class GenericHeroResolverTest {
     }
 
     @Test
+    fun extractsNameWhenBadgeIsWrapped() {
+        val panel = "Greenfield Mentor\nClaude Le Blanc\nLeader\nCooperati\non\nSupport"
+        assertEquals("Claude Le Blanc", GenericHeroResolver.visibleNameFromPanel(panel))
+    }
+
+    @Test
     fun keepsTheConfirmedVisibleNameInsteadOfAnyCatalogueName() {
         val stats = StatsExtractor.GameStats(50, 413_630, 5, listOf(5, 4, 1, 1), 1_420, 189_421, 29_363, 203_500)
         val hero = GenericHeroResolver.resolve("Sven Schaefer", stats)
