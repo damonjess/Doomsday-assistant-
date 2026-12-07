@@ -1,6 +1,10 @@
 package com.damonjess.doomsdayassistant
 
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.os.Bundle
+import android.provider.Settings
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -8,9 +12,12 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import kotlin.math.roundToInt
 
 class ArenaOfDoomActivity : AppCompatActivity() {
 
@@ -20,6 +27,8 @@ class ArenaOfDoomActivity : AppCompatActivity() {
     private lateinit var rosterCount: TextView
     private lateinit var optimizeButton: Button
     private lateinit var clearButton: Button
+    private lateinit var beastsButton: Button
+    private lateinit var autoSelectButton: Button
     private lateinit var resultContainer: LinearLayout
 
     private lateinit var storage: HeroCaptureStorage
@@ -35,6 +44,8 @@ class ArenaOfDoomActivity : AppCompatActivity() {
         rosterCount = findViewById(R.id.roster_count)
         optimizeButton = findViewById(R.id.optimize_button)
         clearButton = findViewById(R.id.clear_button)
+        beastsButton = findViewById(R.id.beasts_button)
+        autoSelectButton = findViewById(R.id.auto_select_button)
         resultContainer = findViewById(R.id.result_container)
 
         storage = HeroCaptureStorage(this)
@@ -54,24 +65,56 @@ class ArenaOfDoomActivity : AppCompatActivity() {
             refreshRoster()
         }
         optimizeButton.setOnClickListener { runOptimization() }
+        beastsButton.setOnClickListener {
+            startActivity(android.content.Intent(this, BeastsActivity::class.java))
+        }
+        autoSelectButton.setOnClickListener { openAutoSelectSetup() }
         refreshRoster()
     }
 
     override fun onResume() {
         super.onResume()
         refreshRoster()
+        updateAutoSelectButton()
     }
 
     private fun refreshRoster() {
         val heroes = storage.getAllHeroes()
         val reviewed = heroes.filter { it.profileVerified }
         rosterCount.text = "Reviewed: ${reviewed.size} | Total: ${heroes.size}/50"
+        beastsButton.text = "🦖 Beast Pairs (${storage.getAllBeasts().size} beasts)"
         adapter.submitList(heroes)
         emptyState.visibility = if (heroes.isEmpty()) View.VISIBLE else View.GONE
         rosterRecycler.visibility = if (heroes.isEmpty()) View.GONE else View.VISIBLE
         optimizeButton.isEnabled = reviewed.size >= 2
         optimizeButton.alpha = if (reviewed.size >= 2) 1f else 0.55f
         if (heroes.isEmpty()) resultContainer.visibility = View.GONE
+    }
+
+    private fun updateAutoSelectButton() {
+        val ready = ArenaAutoSelectService.isEnabled(this)
+        autoSelectButton.text = if (ready) "🎯 Auto-Select: ON — tap for steps" else "🎯 Auto-Select: set up"
+        autoSelectButton.backgroundTintList = ColorStateList.valueOf(
+            Color.parseColor(if (ready) "#1d3b6b" else "#4a2d0f")
+        )
+    }
+
+    private fun openAutoSelectSetup() {
+        if (!ArenaAutoSelectService.isEnabled(this)) {
+            Toast.makeText(this, "Turn on Doomsday Arena Auto-Select, then return here.", Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Auto-select your Arena pair")
+            .setMessage(
+                "1. Keep the assistant running and open the Arena hero grid in game.\n" +
+                    "2. Double-tap the floating button to open its menu.\n" +
+                    "3. Choose 🎯 Auto-Select Best Pair — the app taps your two best heroes, " +
+                    "then you confirm the formation."
+            )
+            .setPositiveButton("Got it", null)
+            .show()
     }
 
     private fun removeHero(hero: CapturedHero) {
@@ -108,6 +151,17 @@ class ArenaOfDoomActivity : AppCompatActivity() {
             addResultText("Pair score: ${pair.score.toInt()}/100")
             addResultText(pair.explanation)
             pair.dataNotice?.let { addResultText("Data note: $it") }
+
+            addResultHeader("AUTO-SELECT IN GAME")
+            addResultText(
+                if (ArenaAutoSelectService.isEnabled(this)) {
+                    "Double-tap the floating button → 🎯 Auto-Select Best Pair while the Arena hero grid is open; " +
+                        "the app taps ${pair.first.name} and ${pair.second.name} for you."
+                } else {
+                    "Tap 🎯 Auto-Select above to enable it once. Then double-tap the floating button → " +
+                        "🎯 Auto-Select Best Pair on the Arena hero grid and the app taps ${pair.first.name} and ${pair.second.name}."
+                }
+            )
 
             val result = ArenaOfDoomOptimizer().optimize(roster)
             if (roster.size == 2) {
@@ -151,6 +205,8 @@ class ArenaOfDoomActivity : AppCompatActivity() {
             roster.groupingBy { it.role }.eachCount().forEach { (role, count) ->
                 addResultText("$role: $count")
             }
+
+            addBeastSection()
         } catch (error: Exception) {
             showMessage("The full-team calculation could not finish. Your saved heroes remain safe. Try the best pair after re-opening Arena.")
         } finally {
@@ -158,6 +214,25 @@ class ArenaOfDoomActivity : AppCompatActivity() {
             optimizeButton.alpha = if (roster.size >= 2) 1f else 0.55f
             arenaScroll.post { arenaScroll.fullScroll(View.FOCUS_DOWN) }
         }
+    }
+
+    private fun addBeastSection() {
+        addResultHeader("BEST BEAST PAIR")
+        val beasts = storage.getAllBeasts()
+        if (beasts.size < 2) {
+            addResultText(
+                "Save at least two Biochemical Beasts to get a Leader + Support recommendation. " +
+                    "Tap the 🦖 Beast Pairs button above."
+            )
+            return
+        }
+        val best = BeastPairAdvisor.bestPair(beasts) ?: return
+        addResultText("LEADER: ${best.leader.name} (${best.leader.type.label})")
+        addResultText("SUPPORT: ${best.support.name} (${best.support.type.label})")
+        addResultText(
+            "Combined ATK ≈ ${best.combinedAttack.roundToInt()} — +${best.damageUpliftPercent}% over the leader alone"
+        )
+        addResultText("Open 🦖 Beast Pairs and set the enemy beast type there to include the +5% type matchup.")
     }
 
     private fun showMessage(message: String) {

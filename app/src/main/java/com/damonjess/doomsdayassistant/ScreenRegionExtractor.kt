@@ -52,6 +52,13 @@ class ScreenRegionExtractor(private val bitmap: Bitmap) {
         Region("equip_buttons", pctRect(0.55, 0.88, 0.95, 0.98), "UNEQUIP ALL / QUICK EQUIP")
     )
 
+    fun getBeastInfoRegions(): List<Region> = listOf(
+        Region("beast_name", pctRect(0.02, 0.02, 0.55, 0.16), "Beast name + rarity banner"),
+        Region("beast_type", pctRect(0.50, 0.02, 0.99, 0.22), "Type badge + level and tier"),
+        Region("beast_stats", pctRect(0.45, 0.20, 0.99, 0.55), "ATK / DEF / HP panel"),
+        Region("beast_skills", pctRect(0.02, 0.50, 0.99, 0.95), "Leader and Support skill text")
+    )
+
     fun getArenaFormationRegions(): List<Region> = listOf(
         Region("total_power", pctRect(0.45, 0.01, 0.65, 0.06), "Total power"),
         Region("deployed_heroes", pctRect(0.20, 0.30, 0.50, 0.85), "Deployed heroes"),

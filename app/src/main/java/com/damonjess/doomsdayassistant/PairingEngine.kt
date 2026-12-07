@@ -15,6 +15,7 @@ object PairingEngine {
         }
         score += statComplement(hero1, hero2)
         score += powerBalance(hero1, hero2)
+        score += investmentContribution(hero1, hero2)
         return score.coerceIn(0.0, 100.0)
     }
 
@@ -69,6 +70,13 @@ object PairingEngine {
         val ratio = if (maxPower > 0) minPower.toDouble() / maxPower else 0.0
         if (ratio < 0.8) {
             reasons.add("⚠️ Power gap is large — upgrade the weaker hero")
+        }
+
+        val invested = listOf(hero1, hero2).filter {
+            it.skillLevels.isNotEmpty() || it.talent.captured || it.armaments.captured
+        }
+        if (invested.isNotEmpty()) {
+            reasons.add(invested.joinToString(", ") { hero -> "${hero.name} — ${investmentSummary(hero)}" })
         }
 
         return reasons.joinToString("\n• ", "• ")
@@ -146,5 +154,35 @@ object PairingEngine {
         val minPower = minOf(h1.power, h2.power)
         val ratio = if (maxPower > 0) minPower.toDouble() / maxPower else 0.0
         return (ratio * 10).coerceIn(0.0, 10.0)
+    }
+
+    /**
+     * Rewards the pair whose two heroes actually carry captured Skill levels, Talent nodes and
+     * Armaments, so two similarly-rated heroes are separated by what the player has built.
+     * Symmetric, so it never decides which hero is stronger on its own.
+     */
+    private fun investmentContribution(hero1: CapturedHero, hero2: CapturedHero): Double =
+        (investmentScore(hero1) + investmentScore(hero2)) / 2.0
+
+    private fun investmentScore(hero: CapturedHero): Double {
+        val skill = if (hero.skillLevels.isEmpty()) {
+            0.0
+        } else {
+            (hero.skillLevels.average() / 10.0).coerceIn(0.0, 1.0) * 6.0
+        }
+        val talent = if (hero.talent.captured) 2.0 else 0.0
+        val armaments = if (hero.armaments.captured) 2.0 else 0.0
+        return skill + talent + armaments
+    }
+
+    private fun investmentSummary(hero: CapturedHero): String {
+        val parts = mutableListOf<String>()
+        if (hero.skillLevels.isNotEmpty()) {
+            val average = kotlin.math.round(hero.skillLevels.average() * 10) / 10.0
+            parts.add("skills avg $average (${hero.skillLevels.joinToString("/")})")
+        }
+        if (hero.talent.captured) parts.add("talent saved")
+        if (hero.armaments.captured) parts.add("armaments saved")
+        return parts.joinToString(", ")
     }
 }

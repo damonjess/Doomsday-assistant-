@@ -44,6 +44,7 @@ class ScreenCaptureService : Service() {
         const val MODE_ANALYZE = "analyze"
         const val MODE_SAVE_ARENA = "save_arena"
         const val MODE_SCAN_INVENTORY = "scan_inventory"
+        const val MODE_AUTO_SELECT = "auto_select"
         const val ACTION_STOP_INVENTORY = "com.damonjess.doomsdayassistant.STOP_INVENTORY"
         private const val NOTIF_ID = 1337
         private const val CHANNEL_ID = "doomsday_capture"
@@ -132,7 +133,9 @@ class ScreenCaptureService : Service() {
                         try {
                             Thread.sleep(350)
                             rawBitmap = captureScreenWithRetry()
-                            if (rawBitmap != null) {
+                            if (rawBitmap != null && mode == MODE_AUTO_SELECT) {
+                                autoSelectFromScreen(rawBitmap)
+                            } else if (rawBitmap != null) {
                                 // CRITICAL FIX: Trim off black letterbox borders before the analyzer runs
                                 // so the screen percentages align with the actual game UI.
                                 croppedBitmap = ProfileEvidenceStore.cropGameSurface(rawBitmap)
@@ -182,7 +185,25 @@ class ScreenCaptureService : Service() {
                                             "Save a reviewed Hero Profile first"
                                         })
                                     }
-                                    else -> status("Open a Hero Profile, Talent Tree, Skills, or Armaments page first")
+                                    ScreenType.BEAST_INFO -> {
+                                        val parsed = BeastScreenAnalyzer().analyze(croppedBitmap, detectedScreen.rawText)
+                                        if (!parsed.isUsable) {
+                                            status("Could not read this beast — keep the Beast Info page fully visible and tap again")
+                                        } else {
+                                            val existing = storage.getAllBeasts()
+                                                .firstOrNull { it.name.equals(parsed.name, ignoreCase = true) }
+                                            val beast = parsed.toBeast().let { fresh ->
+                                                if (existing != null) fresh.copy(id = existing.id, addedAt = existing.addedAt) else fresh
+                                            }
+                                            storage.saveBeast(beast)
+                                            val check = parsed.missing.takeIf { it.isNotEmpty() }
+                                                ?.joinToString(", ")
+                                                ?.let { " — check $it" }
+                                                .orEmpty()
+                                            status("Saved beast ${beast.name} (${beast.type.label} Lv${beast.level})$check")
+                                        }
+                                    }
+                                    else -> status("Open a Hero Profile, Beast Info, Talent Tree, Skills, or Armaments page first")
                                 }
                             } else {
                                 Log.e("DoomsdayCapture", "Bitmap capture failed")
@@ -305,6 +326,58 @@ class ScreenCaptureService : Service() {
         } finally {
             image.close()
         }
+    }
+
+    /**
+     * Taps the two recommended heroes on the visible Arena hero grid. The screenshot is used
+     * uncropped because the tap coordinates must match the real display, not the cropped game
+     * surface used by the profile analyzers.
+     */
+    private fun autoSelectFromScreen(bitmap: Bitmap) {
+        val roster = storage.getReviewedHeroes()
+        if (roster.size < 2) {
+            status("Capture and review two hero Profiles before auto-selecting an Arena pair")
+            return
+        }
+        val pair = ArenaPairAdvisor.findBestPair(roster)
+        if (pair == null) {
+            status("No valid hero pair was found — re-capture the hero Profiles")
+            return
+        }
+        if (!ArenaAutoSelectService.isEnabled(this)) {
+            status("Turn on Doomsday Arena Auto-Select in Settings › Accessibility")
+            return
+        }
+        if (!ArenaAutoSelectService.isRunning()) {
+            status("Auto-Select is enabled but not running — toggle it in Accessibility")
+            return
+        }
+
+        val names = listOf(pair.first.name, pair.second.name)
+        status("Looking for ${names.joinToString(" and ")} on this screen…")
+        val tokens = ArenaScreenTextReader().read(bitmap)
+        val targets = ArenaAutoSelectPlanner.findTargets(tokens, names)
+        val missing = names.filter { name -> targets.none { it.heroName == name } }
+        if (targets.isEmpty()) {
+            status("Could not find ${missing.joinToString(" and ")} — open the Arena hero grid with both portraits visible")
+            return
+        }
+        if (targets.size < 2) {
+            status("Found ${targets.first().heroName} but not ${missing.joinToString(" and ")} — scroll the hero list and tap again")
+            return
+        }
+
+        ArenaAutoSelectService.tapHeroes(
+            points = targets.map { android.graphics.PointF(it.x, it.y) },
+            onProgress = { done -> status("Selecting hero $done of ${targets.size}…") },
+            onFinish = { ok ->
+                if (ok) {
+                    status("Selected ${names.joinToString(" + ")} — confirm the formation in game")
+                } else {
+                    status("Auto-select tap was interrupted — try again from the floating button")
+                }
+            }
+        )
     }
 
     private fun requestHeroConfirmation(stats: StatsExtractor.GameStats, evidencePath: String) {

@@ -27,6 +27,11 @@
             android:label="Arena of Doom"
             android:theme="@style/Theme.AppCompat.Light.DarkActionBar" />
 
+        <activity android:name=".BeastsActivity"
+            android:exported="false"
+            android:label="Biochemical Beasts"
+            android:theme="@style/Theme.AppCompat.Light.DarkActionBar" />
+
         <activity android:name=".MarchOptimizerActivity"
             android:exported="false"
             android:label="March Optimizer"
@@ -82,6 +87,20 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="hero_picker" />
+        </service>
+
+        <!-- Taps the two recommended Arena heroes when the user asks for it from the floating button. -->
+        <service
+            android:name=".ArenaAutoSelectService"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/arena_auto_select_service" />
         </service>
     </application>
 </manifest>

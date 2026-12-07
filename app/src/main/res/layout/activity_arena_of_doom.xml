@@ -59,6 +59,30 @@
                 android:padding="8dp" />
         </LinearLayout>
 
+        <Button
+            android:id="@+id/beasts_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:backgroundTint="#4a2d0f"
+            android:padding="12dp"
+            android:text="🦖 Beast Pairs — Leader + Support"
+            android:textColor="#ffffff"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/auto_select_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:backgroundTint="#1d3b6b"
+            android:padding="12dp"
+            android:text="🎯 Auto-Select: set up"
+            android:textColor="#ffffff"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
         <TextView
             android:id="@+id/empty_state"
             android:layout_width="match_parent"

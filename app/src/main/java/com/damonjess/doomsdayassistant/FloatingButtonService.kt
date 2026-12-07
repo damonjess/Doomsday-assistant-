@@ -215,7 +215,12 @@ class FloatingButtonService : Service() {
         }
 
         isCaptureInFlight = true
-        Toast.makeText(this, "Reading hero profile…", Toast.LENGTH_SHORT).show()
+        val message = when (mode) {
+            ScreenCaptureService.MODE_SCAN_INVENTORY -> "Starting speedup scan…"
+            ScreenCaptureService.MODE_AUTO_SELECT -> "Finding your best pair on this screen…"
+            else -> "Reading the current page…"
+        }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         try {
             val intent = Intent(this, ScreenCaptureService::class.java).apply {
                 action = ScreenCaptureService.ACTION_CAPTURE
@@ -239,6 +244,10 @@ class FloatingButtonService : Service() {
                 startActivity(Intent(this@FloatingButtonService, ArenaOfDoomActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK
                 })
+                true
+            }
+            menu.add("🎯 Auto-Select Best Pair").setOnMenuItemClickListener {
+                requestCapture(ScreenCaptureService.MODE_AUTO_SELECT)
                 true
             }
             menu.add("Start Speedup Scan").setOnMenuItemClickListener {

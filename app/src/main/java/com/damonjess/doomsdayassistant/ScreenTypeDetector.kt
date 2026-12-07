@@ -8,7 +8,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 enum class ScreenType {
-    HERO_PROFILE, TALENT_TREE, SKILLS_DETAIL, ARMAMENTS, ARENA_FORMATION, UNKNOWN
+    HERO_PROFILE, TALENT_TREE, SKILLS_DETAIL, ARMAMENTS, BEAST_INFO, ARENA_FORMATION, UNKNOWN
 }
 
 class ScreenTypeDetector {
@@ -60,6 +60,12 @@ class ScreenTypeDetector {
                     14 to listOf("hero armaments", "armament attribute"),
                     9 to listOf("quick equip", "unequip all"),
                     6 to listOf("squad atk", "squad def", "lethality")
+                )),
+                ScreenType.BEAST_INFO to score(lower, listOf(
+                    14 to listOf("beast info", "biochemical beast"),
+                    10 to listOf("leader skill", "support skill"),
+                    7 to listOf("inheritance", "chip array", "beast development"),
+                    5 to listOf("beast", "evolve", "star up")
                 )),
                 ScreenType.ARENA_FORMATION to score(lower, listOf(
                     14 to listOf("formation complete"),

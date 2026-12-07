@@ -23,6 +23,7 @@ class AnalysisDispatcher(private val context: Context) {
             ScreenType.TALENT_TREE -> analyzeTalent(detection.fullBitmap, detection.rawText)
             ScreenType.SKILLS_DETAIL -> analyzeSkills(detection.fullBitmap, detection.rawText)
             ScreenType.ARMAMENTS -> analyzeArmaments(detection.fullBitmap, detection.rawText)
+            ScreenType.BEAST_INFO -> analyzeBeast(detection.fullBitmap, detection.rawText)
             ScreenType.ARENA_FORMATION -> analyzeArena(detection.fullBitmap, detection.rawText)
             ScreenType.UNKNOWN -> createUnknownResult()
         }
@@ -153,6 +154,30 @@ class AnalysisDispatcher(private val context: Context) {
         )
     }
 
+    private fun analyzeBeast(bitmap: Bitmap, rawText: String): UnifiedResult {
+        val result = BeastScreenAnalyzer().analyze(bitmap, rawText)
+        val sections = listOf(
+            ResultSection("🦖 BEAST", listOf(
+                "Name: ${result.name}",
+                "Type: ${result.type.label} (${result.type.terrain})",
+                "Rarity: ${result.rarity.label}",
+                "Level: ${result.level}",
+                "Tier: ${result.tier}"
+            )),
+            ResultSection("📈 STATS", listOf(
+                "ATK: ${result.attack}",
+                "DEF: ${result.defense}",
+                "HP: ${result.hp}"
+            ))
+        )
+        return UnifiedResult(
+            screenType = ScreenType.BEAST_INFO,
+            title = "🦖 ${result.name}",
+            priorityScore = if (result.isUsable) 60 else 20,
+            sections = sections
+        )
+    }
+
     private fun analyzeArena(bitmap: Bitmap, rawText: String): UnifiedResult {
         val analyzer = ArenaScreenAnalyzer()
         val result = analyzer.analyze(bitmap, rawText)
@@ -189,7 +214,7 @@ class AnalysisDispatcher(private val context: Context) {
                 "Could not identify the current screen.",
                 "Make sure you're on one of these screens:",
                 "• Hero Profile", "• Talent Tree", "• Skills Detail",
-                "• Armaments", "• Arena Formation"
+                "• Armaments", "• Beast Info", "• Arena Formation"
             )))
         )
     }

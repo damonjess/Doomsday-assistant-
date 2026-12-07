@@ -14,6 +14,7 @@ class HeroCaptureStorage(context: Context) {
         private const val PREFS_NAME = "DoomsdayArenaRoster"
         private const val KEY_ROSTER = "captured_heroes"
         private const val KEY_ACTIVE_HERO_ID = "active_hero_id"
+        private const val KEY_BEASTS = "captured_beasts"
     }
 
     /** Saves a profile capture and selects it as the target for the next Talent and Skills scans. */
@@ -140,6 +141,70 @@ class HeroCaptureStorage(context: Context) {
     }
 
     fun hasHero(heroId: String): Boolean = getAllHeroes().any { it.heroId == heroId }
+
+    fun getAllBeasts(): List<Beast> {
+        val jsonStr = prefs.getString(KEY_BEASTS, "[]") ?: "[]"
+        return parseBeasts(jsonStr).sortedByDescending { it.attack }
+    }
+
+    fun saveBeast(beast: Beast): Boolean {
+        val beasts = getAllBeasts().toMutableList()
+        val index = beasts.indexOfFirst { it.id == beast.id }
+        if (index >= 0) beasts[index] = beast else beasts.add(beast)
+        Log.d("DoomsdayCapture", "Saved beast ${beast.name}; beast roster size=${beasts.size}")
+        return saveBeasts(beasts)
+    }
+
+    fun removeBeast(beastId: String) {
+        saveBeasts(getAllBeasts().filterNot { it.id == beastId })
+    }
+
+    fun clearBeasts() {
+        prefs.edit().remove(KEY_BEASTS).commit()
+    }
+
+    fun getBeastCount(): Int = getAllBeasts().size
+
+    private fun saveBeasts(beasts: List<Beast>): Boolean {
+        val jsonArray = JSONArray()
+        beasts.forEach { jsonArray.put(beastToJson(it)) }
+        prefs.edit().putString(KEY_BEASTS, jsonArray.toString()).apply()
+        return true
+    }
+
+    private fun parseBeasts(jsonStr: String): List<Beast> {
+        val beasts = mutableListOf<Beast>()
+        try {
+            val jsonArray = JSONArray(jsonStr)
+            for (index in 0 until jsonArray.length()) {
+                try { beasts.add(jsonToBeast(jsonArray.getJSONObject(index))) }
+                catch (error: Exception) { Log.e("DoomsdayCapture", "Failed to parse beast $index", error) }
+            }
+        } catch (error: Exception) {
+            Log.e("DoomsdayCapture", "Failed to parse beast roster JSON", error)
+        }
+        return beasts
+    }
+
+    private fun beastToJson(beast: Beast): JSONObject = JSONObject().apply {
+        put("id", beast.id); put("name", beast.name); put("type", beast.type.name)
+        put("rarity", beast.rarity.name); put("level", beast.level); put("tier", beast.tier)
+        put("attack", beast.attack); put("defense", beast.defense); put("hp", beast.hp)
+        put("addedAt", beast.addedAt)
+    }
+
+    private fun jsonToBeast(obj: JSONObject): Beast = Beast(
+        id = obj.getString("id"),
+        name = obj.optString("name", "Beast"),
+        type = safeValueOf(obj.optString("type"), BeastType.PHYSICAL),
+        rarity = safeValueOf(obj.optString("rarity"), BeastRarity.LEGENDARY),
+        level = obj.optInt("level", 1),
+        tier = obj.optInt("tier", 0),
+        attack = obj.optInt("attack", 0),
+        defense = obj.optInt("defense", 0),
+        hp = obj.optInt("hp", 0),
+        addedAt = obj.optLong("addedAt", System.currentTimeMillis())
+    )
 
     private fun saveRoster(roster: List<CapturedHero>): Boolean {
         val jsonArray = JSONArray()
