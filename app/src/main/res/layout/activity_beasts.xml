@@ -25,7 +25,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="A squad deploys one Leader and one Support beast. Only the Leader's type gives the +5% type advantage, so this screen picks both the pair and the roles. Tap the floating capture button on a Beast Info page to add a beast automatically."
+            android:text="A squad deploys one Leader and one Support beast. Only the Leader's type gives the +5% type advantage, so this screen picks both the pair and the roles. Tap the floating capture button on a beast's page to save its name and level, then open the Attributes tab and capture again to fill in its type and ATK/DEF/HP."
             android:textSize="12sp"
             android:textColor="#888888"
             android:layout_marginBottom="16dp" />
@@ -43,7 +43,7 @@
             android:id="@+id/beast_empty"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="No beasts saved yet. Open a Beast Info page in the game and tap the floating capture button — it saves the beast for you. You can also type one in below."
+            android:text="No beasts saved yet. Open a beast in the game and tap the floating capture button — it saves the name and level for you. Open the Attributes tab and capture again for type and stats. You can also type one in below."
             android:textSize="13sp"
             android:textColor="#666666"
             android:paddingBottom="8dp" />

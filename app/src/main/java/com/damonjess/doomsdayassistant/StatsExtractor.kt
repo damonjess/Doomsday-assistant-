@@ -150,7 +150,11 @@ class StatsExtractor(private val bitmap: Bitmap) {
         val width = bitmap.width
         val height = bitmap.height
         val visited = BooleanArray(width * height)
-        var components = 0
+        var stars = 0
+        // A single star is a small, roughly square gold icon. The crop can still brush against the
+        // gold LV badge ring, so anything much larger than a star is an ornament, not a star.
+        val maxStarWidth = width * 0.045f
+        val maxStarHeight = height * 0.09f
 
         fun isGold(x: Int, y: Int): Boolean {
             val hsv = FloatArray(3)
@@ -171,9 +175,17 @@ class StatsExtractor(private val bitmap: Bitmap) {
                 queue.add(x to y)
                 visited[index] = true
                 var pixels = 0
+                var minX = x
+                var maxX = x
+                var minY = y
+                var maxY = y
                 while (queue.isNotEmpty()) {
                     val (currentX, currentY) = queue.removeFirst()
                     pixels++
+                    if (currentX < minX) minX = currentX
+                    if (currentX > maxX) maxX = currentX
+                    if (currentY < minY) minY = currentY
+                    if (currentY > maxY) maxY = currentY
                     for (offsetX in -2..2 step 2) {
                         for (offsetY in -2..2 step 2) {
                             val nextX = currentX + offsetX
@@ -188,10 +200,17 @@ class StatsExtractor(private val bitmap: Bitmap) {
                     }
                 }
                 // JPEG scaling can leave each icon as a smaller detected component.
-                if (pixels >= 12) components++
+                val componentWidth = maxX - minX + 1
+                val componentHeight = maxY - minY + 1
+                if (pixels >= 12 &&
+                    componentWidth in 6..maxStarWidth.toInt() &&
+                    componentHeight in 6..maxStarHeight.toInt()
+                ) {
+                    stars++
+                }
             }
         }
-        return components.coerceIn(0, 12)
+        return stars.coerceIn(0, 12)
     }
 
     private fun ocr(imageBitmap: Bitmap): String {

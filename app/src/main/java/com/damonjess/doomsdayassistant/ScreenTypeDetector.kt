@@ -63,9 +63,14 @@ class ScreenTypeDetector {
                 )),
                 ScreenType.BEAST_INFO to score(lower, listOf(
                     14 to listOf("beast info", "biochemical beast"),
-                    10 to listOf("leader skill", "support skill"),
+                    // The beast detail screen never prints "Beast Info": it shows the beast name
+                    // next to a Lv badge and the Gene / Chip / Attributes tabs plus a Rank Up
+                    // button. Those landmarks are what identify it in practice.
+                    12 to listOf("rank up"),
+                    9 to listOf("leader skill", "support skill"),
                     7 to listOf("inheritance", "chip array", "beast development"),
-                    5 to listOf("beast", "evolve", "star up")
+                    6 to listOf("gene", "chip"),
+                    5 to listOf("beast", "evolve", "star up", "attributes")
                 )),
                 ScreenType.ARENA_FORMATION to score(lower, listOf(
                     14 to listOf("formation complete"),

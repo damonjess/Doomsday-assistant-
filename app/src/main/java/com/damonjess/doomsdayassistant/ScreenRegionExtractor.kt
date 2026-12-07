@@ -15,7 +15,9 @@ class ScreenRegionExtractor(private val bitmap: Bitmap) {
         // for devices that scale the UI differently.
         Region("hero_name", pctRect(0.55, 0.050, 0.99, 0.215), "Hero title + full visible name"),
         Region("hero_class", pctRect(0.55, 0.180, 0.99, 0.320), "Squad type and role tags"),
-        Region("stars", pctRect(0.55, 0.240, 0.95, 0.420), "Entire gold star rating"),
+        // Only the star row itself: a taller crop also caught the gold LV ring, which the star
+        // counter then counted as extra stars.
+        Region("stars", pctRect(0.66, 0.285, 0.94, 0.360), "Star rating row only"),
         Region("level_exp", pctRect(0.62, 0.340, 0.96, 0.505), "Full level badge + EXP"),
         Region("stats_block", pctRect(0.62, 0.475, 0.99, 0.605), "DMG / HP / DEF / Squad labelled rows"),
         Region("dmg_value", pctRect(0.700, 0.485, 0.830, 0.550), "DMG value"),

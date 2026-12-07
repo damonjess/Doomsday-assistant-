@@ -59,7 +59,10 @@ object BeastCaptureParser {
         "stat", "stats", "details", "level", "level up", "star up", "evolve", "evolution",
         "upgrade", "tier", "rarity", "type", "terrain", "fire", "water", "grass", "physical",
         "desert", "aquatic", "forest", "plains", "legendary", "elite", "locked", "unlock",
-        "beast development", "development", "back", "close"
+        "beast development", "development", "back", "close",
+        // Beast screen chrome: these sit right next to the name and must never become one.
+        "support", "leader", "gene", "gene matrix", "index", "rank", "rank up", "search",
+        "crit", "crit dmg", "crit damage", "power", "might", "attack", "defense", "health"
     )
 
     private val typeWords = mapOf(
@@ -91,6 +94,8 @@ object BeastCaptureParser {
             .joinToString("\n")
 
         val name = extractName(topText)
+            .ifBlank { extractNameNearLevel(rawText) }
+            .ifBlank { extractNameNearLevel(combined) }
             .ifBlank { extractName(rawText) }
             .ifBlank { UNKNOWN_NAME }
 
@@ -131,18 +136,41 @@ object BeastCaptureParser {
 
     private fun extractName(text: String): String {
         if (text.isBlank()) return ""
-        for (line in text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }) {
-            val cleaned = cleanName(line)
-            if (cleaned.isBlank()) continue
-            val key = CaptureParsing.normalise(cleaned)
-            if (key.isEmpty() || key.length < 3) continue
-            if (key in ignoredNameLines) continue
-            if (key.all(Char::isDigit)) continue
-            if (line.contains('%')) continue
-            if (Regex("""(?i)^(atk|attack|def|defense|hp|health|power|might|level|lv|tier)\b""").containsMatchIn(key)) continue
-            return cleaned
+        for (line in text.lineSequence()) {
+            val cleaned = cleanName(line.trim())
+            if (isPlausibleName(cleaned)) return cleaned
         }
         return ""
+    }
+
+    /**
+     * The beast screen prints the name directly above the `Lv.N` badge, surrounded by unrelated
+     * labels (Support, Gene, Chip, Rank up, Index). Reading the line next to the level badge is far
+     * more reliable than taking the first text-like line on the page.
+     */
+    private fun extractNameNearLevel(text: String): String {
+        if (text.isBlank()) return ""
+        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        lines.forEachIndexed { index, line ->
+            if (!levelBadge.containsMatchIn(line)) return@forEachIndexed
+            val firstCandidate = (index - 3).coerceAtLeast(0)
+            for (candidateIndex in index - 1 downTo firstCandidate) {
+                val cleaned = cleanName(lines[candidateIndex])
+                if (isPlausibleName(cleaned)) return cleaned
+            }
+        }
+        return ""
+    }
+
+    private fun isPlausibleName(cleaned: String): Boolean {
+        if (cleaned.length < 3 || cleaned.count(Char::isLetter) < 3) return false
+        if (levelBadge.containsMatchIn(cleaned)) return false
+        if (cleaned.contains('%')) return false
+        val key = CaptureParsing.normalise(cleaned)
+        if (key.isEmpty() || key in ignoredNameLines) return false
+        if (key.all(Char::isDigit)) return false
+        if (statLabelPrefix.containsMatchIn(key)) return false
+        return true
     }
 
     /** Strips badges that OCR puts on the same line as the name ("Ravager Lv. 60 ★★★★★"). */
@@ -181,6 +209,10 @@ object BeastCaptureParser {
         }
         return null
     }
+
+    private val levelBadge = Regex("""(?i)\b(?:lv|level)\.?\s*\d{1,3}\b""")
+
+    private val statLabelPrefix = Regex("""^(?:atk|attack|def|defense|hp|health|power|might|level|lv|tier)\b""")
 
     private fun stat(text: String, vararg labels: String): Int {
         if (text.isBlank()) return 0

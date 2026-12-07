@@ -20,6 +20,24 @@ class ScreenTypeDetectorTest {
     }
 
     @Test
+    fun recognisesTheBeastScreenThatHasNoBeastInfoTitle() {
+        val beastDetailText = """
+            Support
+            Gene
+            Chip
+            Attributes
+            Volcano Rhino
+            Lv.93
+            CRIT DMG
+            CRIT
+            Rank up
+            Index
+        """.trimIndent()
+
+        assertEquals(ScreenType.BEAST_INFO, ScreenTypeDetector.classifyLandmarks(beastDetailText))
+    }
+
+    @Test
     fun keepsTalentTreeAsADependentPage() {
         val talentText = "Talent Points: 0 Talent Reset Recommended Infantry General"
         assertEquals(ScreenType.TALENT_TREE, ScreenTypeDetector.classifyLandmarks(talentText))

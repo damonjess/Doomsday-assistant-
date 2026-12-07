@@ -196,11 +196,15 @@ class ScreenCaptureService : Service() {
                                                 if (existing != null) fresh.copy(id = existing.id, addedAt = existing.addedAt) else fresh
                                             }
                                             storage.saveBeast(beast)
-                                            val check = parsed.missing.takeIf { it.isNotEmpty() }
-                                                ?.joinToString(", ")
-                                                ?.let { " — check $it" }
-                                                .orEmpty()
-                                            status("Saved beast ${beast.name} (${beast.type.label} Lv${beast.level})$check")
+                                            val typePart = if (parsed.typeDetected) " ${beast.type.label}" else ""
+                                            // The main beast tab has no ATK/DEF/HP panel; saying so is clearer
+                                            // than listing every stat that could not be read.
+                                            val hint = if (parsed.attack <= 0) {
+                                                " — open Attributes and capture again to fill ATK/DEF/HP"
+                                            } else {
+                                                ""
+                                            }
+                                            status("Saved beast ${beast.name}$typePart Lv${beast.level}$hint")
                                         }
                                     }
                                     else -> status("Open a Hero Profile, Beast Info, Talent Tree, Skills, or Armaments page first")

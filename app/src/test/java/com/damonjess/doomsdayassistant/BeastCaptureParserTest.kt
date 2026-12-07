@@ -61,6 +61,38 @@ class BeastCaptureParserTest {
     }
 
     @Test
+    fun readsTheNameAboveTheLevelBadgeOnTheBeastScreen() {
+        val raw = """
+            Support
+            Gene
+            Chip
+            Attributes
+            Volcano Rhino
+            Lv.93
+            CRIT DMG
+            CRIT
+            Rank up
+            Index
+            28/1000
+        """.trimIndent()
+
+        val parsed = BeastCaptureParser.parse(raw)
+
+        assertEquals("Volcano Rhino", parsed.name)
+        assertEquals(93, parsed.level)
+        assertTrue(parsed.isUsable)
+        assertFalse(parsed.typeDetected)
+    }
+
+    @Test
+    fun doesNotTreatTheBeastScreenTabsAsAName() {
+        val parsed = BeastCaptureParser.parse("Support\nGene\nChip\nAttributes\nRank up\nIndex")
+
+        assertEquals(BeastCaptureParser.UNKNOWN_NAME, parsed.name)
+        assertFalse(parsed.isUsable)
+    }
+
+    @Test
     fun rejectsAPageWithNoReadableBeast() {
         val parsed = BeastCaptureParser.parse("Beast Info\nLeader Skill\n")
 
