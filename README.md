@@ -29,7 +29,7 @@ The app includes a native, read-only planning screen: **🛡️ Doomsday Command
 - **Settings** — profile and goal, editable scoring weights, screenshot import, JSON export/import, reset demo, clear all.
 - **Screenshot import** — on-device ML Kit text recognition reads resource labels/numbers from a screenshot, then shows every parsed value for confirmation before applying. Nothing is uploaded.
 
-Scoring and demo costs live in `app/src/main/java/com/damonjess/doomsdayassistant/commander/CommanderRules.kt` and `CommanderModels.kt`. The `doomsday-commander/` folder is an earlier web prototype; the Android screen is the supported version.
+Scoring and demo costs live in `app/src/main/java/com/damonjess/doomsdayassistant/commander/CommanderRules.kt` and `CommanderModels.kt`. Weights are editable in Settings; each action's cost is editable from its card.
 
 ## Install
 
@@ -38,7 +38,7 @@ Scoring and demo costs live in `app/src/main/java/com/damonjess/doomsdayassistan
 3. Grant the overlay permission (floating button) and allow screen capture when asked.
 4. For auto-select only: **Arena of Doom → 🎯 Auto-Select: set up** and enable *Doomsday Assistant Auto-Select* in Accessibility settings.
 
-The APK is debug-signed, so it installs over another debug build but not over a Play-signed copy.
+The APK is debug-signed. CI creates a fresh debug signing key for each workflow run, so Android may refuse to install a new build over one from an earlier run. If you see "App not installed", uninstall the old version first — that erases hero captures and planner data stored on the phone — then install the new APK.
 
 ## Using it
 
