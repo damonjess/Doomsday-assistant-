@@ -15,6 +15,17 @@ Everything happens on the phone: no account, no server, no analytics.
 - **Collect Everything (optional)** — **🎁 Collect Everything** taps every visible Collect/Claim/Receive button, rescans, and repeats for up to five passes.
 - **Gem node finder** — **💎 Find Gem Nodes** scans the world map for gem-like crystal sprites and rings the candidates on screen for 15 seconds. **✖ Clear Map Markers** removes them early.
 
+## Companion web app
+
+`doomsday-commander/` is a separate, read-only planning web app — dashboard, ranked recommendations, upgrade planner, hero advisor, resources, events and a local-only data store. It is not part of this APK. Run it with:
+
+```bash
+cd doomsday-commander
+python3 -m http.server 3000
+```
+
+See [doomsday-commander/README.md](doomsday-commander/README.md) for its features, scoring model and limitations.
+
 ## Install
 
 1. Open the [latest release](https://github.com/damonjess/Doomsday-assistant-/releases/latest) and download `DoomsdayAssistant-<version>-debug.apk`.
