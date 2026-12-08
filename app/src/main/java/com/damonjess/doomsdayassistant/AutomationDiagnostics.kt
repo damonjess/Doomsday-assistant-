@@ -16,6 +16,10 @@ object AutomationDiagnostics {
         val height: Int,
         val nonBlackPercent: Int,
         val blank: Boolean,
+        /** Milliseconds between the frame being produced and being read; -1 when unknown. */
+        val frameAgeMs: Long,
+        /** True when the frame was produced after the last tap or capture request. */
+        val fresh: Boolean,
         val at: Long
     )
 
@@ -41,6 +45,40 @@ object AutomationDiagnostics {
         val at: Long
     )
 
+    data class AlignmentInfo(
+        val captureWidth: Int,
+        val captureHeight: Int,
+        val displayWidth: Int,
+        val displayHeight: Int,
+        val rotation: Int,
+        val aligned: Boolean,
+        val swapped: Boolean,
+        val summary: String,
+        val at: Long
+    )
+
+    /** Auto-Play's read-only page guard: the landmark it matched, or null when it allowed the step. */
+    data class GuardInfo(
+        val source: String,
+        val evidence: String?,
+        val tokenCount: Int,
+        val at: Long
+    )
+
+    data class TapTestInfo(
+        val targetX: Float,
+        val targetY: Float,
+        val touchX: Float,
+        val touchY: Float,
+        val ringX: Float,
+        val ringY: Float,
+        val tolerancePx: Float,
+        val tapAccepted: Boolean,
+        val passed: Boolean,
+        val note: String,
+        val at: Long
+    )
+
     data class StopInfo(val reason: String, val at: Long)
     data class StateInfo(val state: String, val at: Long)
 
@@ -48,9 +86,12 @@ object AutomationDiagnostics {
         val capture: CaptureInfo? = null,
         val captureError: String? = null,
         val captureErrorAt: Long = 0L,
+        val alignment: AlignmentInfo? = null,
         val ocr: OcrInfo? = null,
         val testOcr: OcrInfo? = null,
         val planner: PlannerInfo? = null,
+        val guard: GuardInfo? = null,
+        val tapTest: TapTestInfo? = null,
         val gesture: GestureInfo? = null,
         val stop: StopInfo? = null,
         val state: StateInfo? = null
@@ -65,14 +106,74 @@ object AutomationDiagnostics {
 
     fun snapshot(): Snapshot = current
 
-    fun recordCapture(width: Int, height: Int, stats: CaptureStats) {
+    fun recordCapture(
+        width: Int,
+        height: Int,
+        stats: CaptureStats,
+        frameAgeMs: Long,
+        fresh: Boolean
+    ) {
         update {
             it.copy(
-                capture = CaptureInfo(width, height, stats.nonBlackPercent, stats.blank, System.currentTimeMillis()),
+                capture = CaptureInfo(
+                    width,
+                    height,
+                    stats.nonBlackPercent,
+                    stats.blank,
+                    frameAgeMs,
+                    fresh,
+                    System.currentTimeMillis()
+                ),
                 captureError = null,
                 captureErrorAt = 0L
             )
         }
+    }
+
+    fun recordAlignment(alignment: ScreenAlignment) {
+        update {
+            it.copy(
+                alignment = AlignmentInfo(
+                    captureWidth = alignment.captureWidth,
+                    captureHeight = alignment.captureHeight,
+                    displayWidth = alignment.displayWidth,
+                    displayHeight = alignment.displayHeight,
+                    rotation = alignment.rotation,
+                    aligned = alignment.aligned,
+                    swapped = alignment.rotatedMismatch,
+                    summary = alignment.summary,
+                    at = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun recordGuard(source: String, evidence: String?, tokenCount: Int) {
+        update {
+            it.copy(guard = GuardInfo(source, evidence, tokenCount, System.currentTimeMillis()))
+        }
+    }
+
+    fun recordTapTest(info: TapTestInfo) {
+        update { it.copy(tapTest = info) }
+    }
+
+    fun recordTapTestFailure(note: String) {
+        recordTapTest(
+            TapTestInfo(
+                targetX = Float.NaN,
+                targetY = Float.NaN,
+                touchX = Float.NaN,
+                touchY = Float.NaN,
+                ringX = Float.NaN,
+                ringY = Float.NaN,
+                tolerancePx = 0f,
+                tapAccepted = false,
+                passed = false,
+                note = note,
+                at = System.currentTimeMillis()
+            )
+        )
     }
 
     fun recordCaptureError(message: String) {

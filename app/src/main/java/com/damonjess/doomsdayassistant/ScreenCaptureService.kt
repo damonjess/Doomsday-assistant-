@@ -9,9 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.PointF
 import android.hardware.display.DisplayManager
+import android.media.Image
 import android.util.Log
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -23,16 +25,29 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.Process
-import android.util.DisplayMetrics
-import android.view.WindowManager
+import android.os.SystemClock
 import android.widget.Toast
 import java.util.Random
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 class ScreenCaptureService : Service() {
 
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var frameThread: HandlerThread? = null
+    private val frameLock = Any()
+    private var pendingFrame: Image? = null
+    private val captureMutex = Any()
+    @Volatile private var acceptingFrames = false
+    @Volatile private var freshFrameFloorNanos = 0L
+    @Volatile private var lastFrameAgeMs = -1L
+    @Volatile private var lastFrameFresh = false
     private lateinit var storage: HeroCaptureStorage
     private var isInitialized = false
     @Volatile private var captureInProgress = false
@@ -66,23 +81,22 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP_AUTO_PLAY = "com.damonjess.doomsdayassistant.STOP_AUTO_PLAY"
         const val ACTION_STOP_COLLECT = "com.damonjess.doomsdayassistant.STOP_COLLECT"
         const val ACTION_TEST_OCR = "com.damonjess.doomsdayassistant.TEST_OCR"
+        const val ACTION_TAP_ALIGNMENT_TEST = "com.damonjess.doomsdayassistant.TAP_ALIGNMENT_TEST"
         private const val NOTIF_ID = 1337
         private const val CHANNEL_ID = "doomsday_capture"
         private const val AUTO_PLAY_MAX_TAPS = 800
         private const val AUTO_PLAY_MAX_MS = 30 * 60_000L
         private const val COLLECT_MAX_PASSES = 5
 
+        /** How long a capture waits for a frame produced after the last tap. */
+        private const val FRESH_FRAME_WAIT_MS = 700L
+
+        /** The game needs a moment after a tap before its new screen is on the display. */
+        private const val TAP_SETTLE_MS = 350L
+        private const val FRAME_RETRY_ATTEMPTS = 3
+
         @Volatile private var autoPlayActive = false
         fun isAutoPlaying(): Boolean = autoPlayActive
-
-        /** Capture pages are read-only targets; Auto-Play must never tab through them. */
-        private val PROFILE_SCREENS = setOf(
-            ScreenType.HERO_PROFILE,
-            ScreenType.TALENT_TREE,
-            ScreenType.SKILLS_DETAIL,
-            ScreenType.ARMAMENTS,
-            ScreenType.BEAST_INFO
-        )
     }
 
     override fun onCreate() {
@@ -160,6 +174,13 @@ class ScreenCaptureService : Service() {
             return START_NOT_STICKY
         }
 
+        if (intent?.action == ACTION_TAP_ALIGNMENT_TEST) {
+            Log.d("DoomsdayCapture", "AUTOMATION STATE: Tap alignment test requested")
+            AutomationDiagnostics.recordState("Tap alignment test requested")
+            runTapAlignmentTest()
+            return START_NOT_STICKY
+        }
+
         if (intent?.action == ACTION_CAPTURE) {
             when (mode) {
                 MODE_SCAN_INVENTORY -> {
@@ -178,6 +199,7 @@ class ScreenCaptureService : Service() {
                         return START_STICKY
                     }
                     captureInProgress = true
+                    markScreenInteraction()
                     val worker = HandlerThread("DoomsdayCapture", Process.THREAD_PRIORITY_BACKGROUND)
                     worker.start()
                     val bg = Handler(worker.looper)
@@ -340,12 +362,13 @@ class ScreenCaptureService : Service() {
             return
         }
 
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val metrics = DisplayMetrics()
-        wm.defaultDisplay.getRealMetrics(metrics)
-        val w = metrics.widthPixels
-        val h = metrics.heightPixels
-        val density = metrics.densityDpi
+        val display = ScreenGeometry.read(this)
+        Log.d(
+            "DoomsdayCapture",
+            "Projection display ${display.width}x${display.height}, " +
+                "rotation=${ScreenGeometry.rotationLabel(display.rotation)}, " +
+                "density=${display.densityDpi}"
+        )
 
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
@@ -355,74 +378,207 @@ class ScreenCaptureService : Service() {
                 ScreenCaptureState.data = null
 
                 isInitialized = false
-                virtualDisplay?.release()
-                virtualDisplay = null
-                imageReader?.close()
-                imageReader = null
+                releaseProjectionSurfaces()
             }
         }, mainHandler)
 
-        imageReader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        imageReader = ImageReader.newInstance(
+            display.width,
+            display.height,
+            PixelFormat.RGBA_8888,
+            2
+        )
+        startFrameListener()
         virtualDisplay = projection.createVirtualDisplay(
             "DoomsdayCapture",
-            w, h, density,
+            display.width, display.height, display.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface, null, null
         )
-        
+
         isInitialized = true
         Log.d("DoomsdayCapture", "Projection and VirtualDisplay initialized")
     }
 
+    /**
+     * Keeps only the newest frame the display produced. Holding the newest frame (rather than
+     * letting ImageReader queue two) is what lets a capture wait for a frame from after the tap
+     * instead of planning against the screen the game already left.
+     */
+    private fun startFrameListener() {
+        val reader = imageReader ?: return
+        acceptingFrames = true
+        val thread = HandlerThread("DoomsdayFrames", Process.THREAD_PRIORITY_BACKGROUND)
+        thread.start()
+        frameThread = thread
+        reader.setOnImageAvailableListener({ source ->
+            if (!acceptingFrames) return@setOnImageAvailableListener
+            val image = try {
+                source?.acquireLatestImage()
+            } catch (_: Exception) {
+                null
+            } ?: return@setOnImageAvailableListener
+            val lock = frameLock
+            synchronized(lock) {
+                pendingFrame?.close()
+                pendingFrame = image
+                (lock as java.lang.Object).notifyAll()
+            }
+        }, Handler(thread.looper))
+    }
+
+    private fun releaseProjectionSurfaces() {
+        acceptingFrames = false
+        imageReader?.setOnImageAvailableListener(null, null)
+        frameThread?.quitSafely()
+        frameThread = null
+        synchronized(frameLock) {
+            pendingFrame?.close()
+            pendingFrame = null
+        }
+        imageReader?.close()
+        imageReader = null
+        virtualDisplay?.release()
+        virtualDisplay = null
+    }
+
     private fun captureScreenWithRetry(): Bitmap? {
-        repeat(6) { attempt ->
+        repeat(FRAME_RETRY_ATTEMPTS) { attempt ->
             captureScreen()?.let { bitmap ->
-                Log.d("DoomsdayCapture", "captureScreenWithRetry succeeded on attempt ${attempt + 1}/6")
+                Log.d(
+                    "DoomsdayCapture",
+                    "captureScreenWithRetry succeeded on attempt " +
+                        "${attempt + 1}/$FRAME_RETRY_ATTEMPTS " +
+                        "(frame ${lastFrameAgeMs}ms old, fresh=$lastFrameFresh)"
+                )
                 return bitmap
             }
-            Log.w("DoomsdayCapture", "captureScreenWithRetry attempt ${attempt + 1}/6 returned null")
-            Thread.sleep(125)
+            Log.w(
+                "DoomsdayCapture",
+                "captureScreenWithRetry attempt ${attempt + 1}/$FRAME_RETRY_ATTEMPTS returned null"
+            )
+            Thread.sleep(150)
         }
-        Log.e("DoomsdayCapture", "captureScreenWithRetry FAILED after 6 attempts")
-        AutomationDiagnostics.recordCaptureError("captureScreenWithRetry returned null after 6 attempts")
+        Log.e("DoomsdayCapture", "captureScreenWithRetry FAILED after $FRAME_RETRY_ATTEMPTS attempts")
+        AutomationDiagnostics.recordCaptureError(
+            "No frame arrived within ${FRESH_FRAME_WAIT_MS}ms after $FRAME_RETRY_ATTEMPTS attempts"
+        )
         return null
     }
 
-    /** Logs and records the frame size plus how much of it is non-black. */
+    /** Logs and records the frame size, freshness and how much of it is non-black. */
     private fun logBitmap(bitmap: Bitmap, stage: String) {
         val stats = AutomationDiagnostics.analyse(bitmap)
-        AutomationDiagnostics.recordCapture(bitmap.width, bitmap.height, stats)
+        val age = lastFrameAgeMs
+        val fresh = lastFrameFresh
+        AutomationDiagnostics.recordCapture(bitmap.width, bitmap.height, stats, age, fresh)
+        val alignment = ScreenGeometry.compare(
+            ScreenGeometry.read(this),
+            bitmap.width,
+            bitmap.height
+        )
+        AutomationDiagnostics.recordAlignment(alignment)
         Log.d(
             "DoomsdayCapture",
             "$stage bitmap ${bitmap.width}x${bitmap.height}, " +
-                "non-black=${stats.nonBlackPercent}%, blank=${stats.blank}"
+                "non-black=${stats.nonBlackPercent}%, blank=${stats.blank}, " +
+                "frameAge=${age}ms fresh=$fresh, " +
+                "display=${alignment.displayWidth}x${alignment.displayHeight} " +
+                "rotation=${ScreenGeometry.rotationLabel(alignment.rotation)}, ${alignment.summary}"
         )
         if (stats.blank) {
             Log.w("DoomsdayCapture", "$stage bitmap looks blank/black — MediaProjection frame may be unusable")
         }
+        if (!fresh) {
+            Log.w(
+                "DoomsdayCapture",
+                "$stage had no frame produced after the last tap/request within " +
+                    "${FRESH_FRAME_WAIT_MS}ms; used the newest buffered frame " +
+                    "(${if (age >= 0) "${age}ms old" else "age unknown"})"
+            )
+        }
+        if (!alignment.aligned) {
+            Log.w("DoomsdayCapture", "$stage coordinate mismatch: ${alignment.summary}")
+        }
     }
 
-    private fun captureScreen(): Bitmap? {
-        val image = imageReader?.acquireLatestImage() ?: return null
+    /**
+     * Converts the newest frame to a bitmap. After a tap or capture request it waits up to
+     * [FRESH_FRAME_WAIT_MS] for a frame produced after that moment, so Auto-Play never plans
+     * against the screen it has already left; the newest buffered frame is only a labelled
+     * fallback.
+     */
+    private fun captureScreen(): Bitmap? = synchronized(captureMutex) {
+        if (imageReader == null) return@synchronized null
+        var fresh = true
+        var image = awaitFrameNewerThan(freshFrameFloorNanos, FRESH_FRAME_WAIT_MS)
+        if (image == null) {
+            fresh = false
+            image = takePendingFrame()
+        }
+        if (image == null) return@synchronized null
+        lastFrameAgeMs = frameAgeMs(image)
+        lastFrameFresh = fresh
         try {
-            val planes = image.planes
-            val buffer = planes[0].buffer
-            val pixelStride = planes[0].pixelStride
-            val rowStride = planes[0].rowStride
-            val rowPadding = rowStride - pixelStride * image.width
-
-            val bitmap = Bitmap.createBitmap(
-                image.width + rowPadding / pixelStride,
-                image.height,
-                Bitmap.Config.ARGB_8888
-            )
-            bitmap.copyPixelsFromBuffer(buffer)
-            val cropped = Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
-            if (cropped !== bitmap) bitmap.recycle()
-            return cropped
+            imageToBitmap(image)
         } finally {
             image.close()
         }
+    }
+
+    /** Waits for a frame produced after [floorNanos]; the first frame wins immediately. */
+    private fun awaitFrameNewerThan(floorNanos: Long, timeoutMs: Long): Image? {
+        val lock = frameLock
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        synchronized(lock) {
+            while (true) {
+                val held = pendingFrame
+                if (held != null && (held.timestamp <= 0L || held.timestamp > floorNanos)) {
+                    pendingFrame = null
+                    return held
+                }
+                val remaining = deadline - SystemClock.uptimeMillis()
+                if (remaining <= 0L) return null
+                try {
+                    (lock as java.lang.Object).wait(remaining)
+                } catch (_: InterruptedException) {
+                    return null
+                }
+            }
+        }
+    }
+
+    private fun takePendingFrame(): Image? = synchronized(frameLock) {
+        pendingFrame.also { pendingFrame = null }
+    }
+
+    private fun frameAgeMs(image: Image): Long {
+        if (image.timestamp <= 0L) return -1L
+        val age = (System.nanoTime() - image.timestamp) / 1_000_000L
+        return if (age in 0..60_000L) age else -1L
+    }
+
+    /** Any tap or capture request means only frames produced from now on describe the screen. */
+    private fun markScreenInteraction(settleMs: Long = 0L) {
+        freshFrameFloorNanos = System.nanoTime() + settleMs * 1_000_000L
+    }
+
+    private fun imageToBitmap(image: Image): Bitmap {
+        val plane = image.planes[0]
+        val buffer = plane.buffer
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        val rowPadding = rowStride - pixelStride * image.width
+
+        val padded = Bitmap.createBitmap(
+            image.width + rowPadding / pixelStride,
+            image.height,
+            Bitmap.Config.ARGB_8888
+        )
+        padded.copyPixelsFromBuffer(buffer)
+        val cropped = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+        if (cropped !== padded) padded.recycle()
+        return cropped
     }
 
     /**
@@ -528,10 +684,7 @@ class ScreenCaptureService : Service() {
         autoPlayWorker = null
         collectWorker = null
         isInitialized = false
-        virtualDisplay?.release()
-        virtualDisplay = null
-        imageReader?.close()
-        imageReader = null
+        releaseProjectionSurfaces()
         ScreenCaptureState.mediaProjection?.stop()
         ScreenCaptureState.mediaProjection = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -561,6 +714,7 @@ class ScreenCaptureService : Service() {
         autoPlayMisses = 0
         autoPlayStatusCounter = 0
         autoPlayStartedAt = System.currentTimeMillis()
+        markScreenInteraction()
         status("Auto-Play started — open the screen you want it to drive")
         val thread = HandlerThread("DoomsdayAutoPlay", Process.THREAD_PRIORITY_BACKGROUND)
         thread.start()
@@ -604,11 +758,25 @@ class ScreenCaptureService : Service() {
         val height = bitmap.height
         bitmap.recycle()
 
+        // Only distinctive hero/beast landmarks stop Auto-Play. Generic stat words (Might, Squad,
+        // Level) appear on battle screens too and used to halt the loop before the planner ran.
         val screenText = tokens.joinToString("\n") { it.text }
-        if (ScreenTypeDetector.classifyLandmarks(screenText) in PROFILE_SCREENS) {
-            stopAutoPlay("Auto-Play stopped — this looks like a hero or beast page")
+        val guardEvidence = ScreenTypeDetector.profilePageEvidence(screenText)
+        AutomationDiagnostics.recordGuard("Auto-Play", guardEvidence, tokens.size)
+        if (guardEvidence != null) {
+            Log.w(
+                "DoomsdayCapture",
+                "Auto-Play guard: \"$guardEvidence\" identifies a read-only page — stopping"
+            )
+            stopAutoPlay(
+                "Auto-Play stopped — \"$guardEvidence\" marks this as a read-only hero/beast page"
+            )
             return
         }
+        Log.d(
+            "DoomsdayCapture",
+            "Auto-Play guard: allowed (${tokens.size} OCR token(s), no profile landmark)"
+        )
 
         val decision = AutoPlayPlanner.decide(tokens, width, height)
         Log.d(
@@ -658,6 +826,7 @@ class ScreenCaptureService : Service() {
                 return@tapAt
             }
             autoPlayTaps++
+            markScreenInteraction(TAP_SETTLE_MS)
             background.postDelayed({ autoPlayStep(background) }, 850L + random.nextInt(700).toLong())
         }
     }
@@ -690,6 +859,7 @@ class ScreenCaptureService : Service() {
         collectPass = 0
         collectTaps = 0
         lastCollectSignature = ""
+        markScreenInteraction()
         status("Collecting visible rewards…")
         val thread = HandlerThread("DoomsdayCollect", Process.THREAD_PRIORITY_BACKGROUND)
         thread.start()
@@ -768,6 +938,7 @@ class ScreenCaptureService : Service() {
                     return@tapAt
                 }
                 collectTaps++
+                markScreenInteraction(TAP_SETTLE_MS)
                 background.postDelayed({ tapNext(index + 1) }, 550L)
             }
         }
@@ -812,6 +983,7 @@ class ScreenCaptureService : Service() {
             status("Test OCR failed — start the assistant first")
             return
         }
+        markScreenInteraction()
         status("Test OCR: capturing one frame (nothing will be tapped)…")
         val thread = HandlerThread("DoomsdayTestOcr", Process.THREAD_PRIORITY_BACKGROUND)
         thread.start()
@@ -855,6 +1027,166 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    /**
+     * Draws a magenta ring at a known screen point, taps that point with the same accessibility
+     * path Auto-Play uses, then checks where the tap landed and where the ring appears in a captured
+     * frame. Nothing in the game is tapped: the ring overlay consumes the touch.
+     */
+    private fun runTapAlignmentTest() {
+        if (captureInProgress || autoPlayRunning || collectRunning || isScanningInventory) {
+            val message = "Tap test paused: stop captures, Auto-Play, Collect and the inventory scan first"
+            AutomationDiagnostics.recordTapTestFailure(message)
+            status(message)
+            return
+        }
+        if (!isInitialized || imageReader == null) {
+            val message = "Tap test failed: screen capture is not initialised"
+            AutomationDiagnostics.recordTapTestFailure(message)
+            status(message)
+            return
+        }
+        if (!ArenaAutoSelectService.isRunning()) {
+            val message = "Tap test failed: the accessibility service is not connected"
+            AutomationDiagnostics.recordTapTestFailure(message)
+            status(message)
+            return
+        }
+        captureInProgress = true
+        status("Tap test: a magenta ring will appear and be tapped…")
+        val thread = HandlerThread("DoomsdayTapTest", Process.THREAD_PRIORITY_BACKGROUND)
+        thread.start()
+        Handler(thread.looper).post {
+            try {
+                val display = ScreenGeometry.read(this)
+                // Target the current screen, not the last captured frame's size: after a rotation
+                // those differ, and the tap test must not aim at stale coordinates.
+                val targetX = (display.width / 2f).roundToInt().toFloat()
+                val targetY = (display.height * 0.42f).roundToInt().toFloat()
+                val tolerance = max(24f, display.width * 0.01f)
+
+                TapTestState.clear()
+                TapTestOverlayService.show(this, targetX, targetY)
+                if (!TapTestState.awaitReady(1500L)) {
+                    TapTestOverlayService.hide(this)
+                    val message = "Tap test failed: the ring overlay could not be shown " +
+                        "(allow display over other apps)"
+                    Log.e("DoomsdayCapture", message)
+                    AutomationDiagnostics.recordTapTestFailure(message)
+                    mainHandler.post { status(message) }
+                    return@post
+                }
+
+                // Wait for a frame that contains the ring, then tap it.
+                markScreenInteraction()
+                Thread.sleep(350L)
+                val tapLatch = CountDownLatch(1)
+                var tapAccepted = false
+                ArenaAutoSelectService.tapAt(PointF(targetX, targetY)) { accepted ->
+                    tapAccepted = accepted
+                    tapLatch.countDown()
+                }
+                tapLatch.await(1500L, TimeUnit.MILLISECONDS)
+                val touch = TapTestState.awaitTouch(900L)
+                Thread.sleep(250L)
+
+                val bitmap = captureScreen()
+                val captureWidth = bitmap?.width ?: 0
+                val captureHeight = bitmap?.height ?: 0
+                val ring = bitmap?.let { findRingCentre(it, targetX, targetY) }
+                bitmap?.recycle()
+                TapTestOverlayService.hide(this)
+
+                val alignment = ScreenGeometry.compare(display, captureWidth, captureHeight)
+                val touchDelta = if (touch == null) null else hypot(touch.x - targetX, touch.y - targetY)
+                val ringDelta = if (ring == null) null else hypot(ring.x - targetX, ring.y - targetY)
+                val passed = tapAccepted &&
+                    touchDelta != null && touchDelta <= tolerance &&
+                    ringDelta != null && ringDelta <= tolerance &&
+                    alignment.aligned
+                val note = buildString {
+                    append(
+                        if (touchDelta == null) "tap never reached the ring"
+                        else "tap Δ ${touchDelta.roundToInt()}px"
+                    )
+                    append("; ")
+                    append(
+                        if (ringDelta == null) "ring missing from the captured frame"
+                        else "ring Δ ${ringDelta.roundToInt()}px"
+                    )
+                    append("; ")
+                    append(alignment.summary)
+                }
+                AutomationDiagnostics.recordTapTest(
+                    AutomationDiagnostics.TapTestInfo(
+                        targetX = targetX,
+                        targetY = targetY,
+                        touchX = touch?.x ?: Float.NaN,
+                        touchY = touch?.y ?: Float.NaN,
+                        ringX = ring?.x ?: Float.NaN,
+                        ringY = ring?.y ?: Float.NaN,
+                        tolerancePx = tolerance,
+                        tapAccepted = tapAccepted,
+                        passed = passed,
+                        note = note,
+                        at = System.currentTimeMillis()
+                    )
+                )
+                val message = when {
+                    !tapAccepted -> "Tap test FAILED — the accessibility tap was not accepted"
+                    touch == null -> "Tap test FAILED — the tap did not land on the ring"
+                    bitmap == null -> "Tap test FAILED — no frame was captured"
+                    ring == null -> "Tap test FAILED — the ring was not in the captured frame"
+                    passed -> "Tap test PASSED — taps and capture line up"
+                    else -> "Tap test FAILED — see Diagnostics"
+                }
+                Log.d("DoomsdayCapture", "Tap test: $message ($note)")
+                mainHandler.post { status(message) }
+            } catch (error: Exception) {
+                Log.e("DoomsdayCapture", "Tap test failed", error)
+                TapTestOverlayService.hide(this)
+                AutomationDiagnostics.recordTapTestFailure(
+                    "Tap test exception: ${error.message ?: error.javaClass.simpleName}"
+                )
+                mainHandler.post { status("Tap test failed — see Diagnostics") }
+            } finally {
+                captureInProgress = false
+                thread.quitSafely()
+                FloatingButtonService.notifyCaptureFinished()
+            }
+        }
+    }
+
+    /**
+     * Centroid of the magenta ring inside a window around the expected point. Null means the ring
+     * is missing, which is what a rotated, resized or offset capture produces.
+     */
+    private fun findRingCentre(bitmap: Bitmap, nearX: Float, nearY: Float): PointF? {
+        val radius = max(120, min(bitmap.width, bitmap.height) / 4)
+        val left = (nearX - radius).toInt().coerceAtLeast(0)
+        val right = (nearX + radius).toInt().coerceAtMost(bitmap.width - 1)
+        val top = (nearY - radius).toInt().coerceAtLeast(0)
+        val bottom = (nearY + radius).toInt().coerceAtMost(bitmap.height - 1)
+        if (right <= left || bottom <= top) return null
+        val width = right - left + 1
+        val row = IntArray(width)
+        var sumX = 0L
+        var sumY = 0L
+        var count = 0
+        for (y in top..bottom) {
+            bitmap.getPixels(row, 0, width, left, y, width, 1)
+            for (offset in 0 until width) {
+                val pixel = row[offset]
+                if (Color.red(pixel) > 200 && Color.green(pixel) < 90 && Color.blue(pixel) > 200) {
+                    sumX += left + offset
+                    sumY += y
+                    count++
+                }
+            }
+        }
+        if (count < 60) return null
+        return PointF(sumX / count.toFloat(), sumY / count.toFloat())
+    }
+
     private fun findGemNodes(bitmap: Bitmap) {
         val nodes = MapNodeDetector.detect(bitmap)
         if (nodes.isEmpty()) {
@@ -888,6 +1220,7 @@ class ScreenCaptureService : Service() {
         collectWorker?.quitSafely()
         autoPlayWorker = null
         collectWorker = null
+        releaseProjectionSurfaces()
         super.onDestroy()
     }
 

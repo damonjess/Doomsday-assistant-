@@ -46,6 +46,8 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 class AutomationDiagnosticsActivity : ComponentActivity() {
 
@@ -128,6 +130,38 @@ private fun DiagnosticsScreen() {
                 Toast.makeText(
                     context,
                     "Could not start Test OCR: ${error.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    val startTapTest: () -> Unit = {
+        when {
+            !captureReady -> Toast.makeText(
+                context,
+                "Start the assistant (screen capture) before the tap test",
+                Toast.LENGTH_LONG
+            ).show()
+            !accessibilityRunning -> Toast.makeText(
+                context,
+                "Enable and connect the accessibility service before the tap test",
+                Toast.LENGTH_LONG
+            ).show()
+            else -> try {
+                val intent = Intent(context, ScreenCaptureService::class.java).apply {
+                    action = ScreenCaptureService.ACTION_TAP_ALIGNMENT_TEST
+                }
+                ContextCompat.startForegroundService(context, intent)
+                Toast.makeText(
+                    context,
+                    "Watch for the magenta ring — it will be tapped",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } catch (error: Exception) {
+                Toast.makeText(
+                    context,
+                    "Could not start the tap test: ${error.message}",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -223,7 +257,24 @@ private fun DiagnosticsScreen() {
                         if (capture.blank) "YES — capture is probably broken" else "no",
                         if (capture.blank) DiagRed else DiagGreen
                     )
+                    StatusLine(
+                        "Fresh after last tap",
+                        if (capture.fresh) "yes" else "no — frame predates the last tap",
+                        if (capture.fresh) DiagGreen else DiagGold
+                    )
+                    StatusLine(
+                        "Frame age",
+                        if (capture.frameAgeMs < 0) "unknown" else "${capture.frameAgeMs} ms",
+                        if (capture.frameAgeMs < 0 || capture.frameAgeMs <= 900) DiagGreen else DiagGold
+                    )
                     Text("at ${stamp(capture.at)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!capture.fresh) {
+                        Text(
+                            "No frame was produced after the last tap within 700 ms, so the newest buffered frame was used. Auto-Play may be reading the screen it just left; check that the game is still redrawing and the capture session is alive.",
+                            fontSize = 10.sp,
+                            color = DiagGold
+                        )
+                    }
                 }
                 val error = snapshot.captureError
                 if (error != null) {
@@ -231,6 +282,96 @@ private fun DiagnosticsScreen() {
                         "Capture error: $error (${stamp(snapshot.captureErrorAt)})",
                         fontSize = 11.sp,
                         color = DiagRed
+                    )
+                }
+            }
+
+            DiagCard("Capture ↔ display alignment") {
+                val alignment = snapshot.alignment
+                if (alignment == null) {
+                    Text("No frame sampled yet.", fontSize = 11.sp)
+                } else {
+                    StatusLine("Captured frame", "${alignment.captureWidth} x ${alignment.captureHeight}")
+                    StatusLine("Display", "${alignment.displayWidth} x ${alignment.displayHeight}")
+                    StatusLine("Rotation", ScreenGeometry.rotationLabel(alignment.rotation))
+                    StatusLine(
+                        "Capture ↔ display",
+                        when {
+                            alignment.aligned -> "aligned"
+                            alignment.swapped -> "rotated mismatch"
+                            else -> "size mismatch"
+                        },
+                        if (alignment.aligned) DiagGreen else DiagRed
+                    )
+                    Text(
+                        alignment.summary,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Button(onClick = startTapTest) {
+                    Text("Run tap alignment test", fontSize = 12.sp)
+                }
+                Text(
+                    "Draws a magenta ring, taps it through the accessibility service, then checks both the touch and the captured frame. The ring catches the tap, so the game is not touched. Stop Auto-Play and Collect first.",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                val tapTest = snapshot.tapTest
+                if (tapTest == null) {
+                    Text("No tap test yet.", fontSize = 11.sp)
+                } else {
+                    StatusLine(
+                        "Tap test",
+                        if (tapTest.passed) "PASS" else "FAIL",
+                        if (tapTest.passed) DiagGreen else DiagRed
+                    )
+                    if (!tapTest.targetX.isNaN()) {
+                        StatusLine(
+                            "Target",
+                            "(${tapTest.targetX.roundToInt()}, ${tapTest.targetY.roundToInt()})"
+                        )
+                    }
+                    if (!tapTest.touchX.isNaN()) {
+                        StatusLine(
+                            "Tap landed",
+                            "(${tapTest.touchX.roundToInt()}, ${tapTest.touchY.roundToInt()}) " +
+                                "Δ ${hypot(tapTest.touchX - tapTest.targetX, tapTest.touchY - tapTest.targetY).roundToInt()} px"
+                        )
+                    } else {
+                        Text(
+                            "The accessibility tap never reached the ring.",
+                            fontSize = 11.sp,
+                            color = DiagRed
+                        )
+                    }
+                    if (!tapTest.ringX.isNaN()) {
+                        StatusLine(
+                            "Ring in frame",
+                            "(${tapTest.ringX.roundToInt()}, ${tapTest.ringY.roundToInt()}) " +
+                                "Δ ${hypot(tapTest.ringX - tapTest.targetX, tapTest.ringY - tapTest.targetY).roundToInt()} px"
+                        )
+                    } else {
+                        Text(
+                            "The magenta ring was not found in the captured frame.",
+                            fontSize = 11.sp,
+                            color = DiagRed
+                        )
+                    }
+                    if (tapTest.tolerancePx > 0f) {
+                        StatusLine("Tolerance", "${tapTest.tolerancePx.roundToInt()} px")
+                    }
+                    Text(
+                        tapTest.note,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "at ${stamp(tapTest.at)}",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -271,6 +412,35 @@ private fun DiagnosticsScreen() {
                     StatusLine("OCR tokens", planner.tokenCount.toString())
                     Text(planner.detail, fontSize = 11.sp)
                     Text("at ${stamp(planner.at)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            DiagCard("Profile-page guard") {
+                val guard = snapshot.guard
+                if (guard == null) {
+                    Text("No Auto-Play step has evaluated the guard yet.", fontSize = 11.sp)
+                } else {
+                    StatusLine(
+                        "${guard.source} guard",
+                        if (guard.evidence == null) "allowed" else "stopped",
+                        if (guard.evidence == null) DiagGreen else DiagGold
+                    )
+                    if (guard.evidence != null) {
+                        Text(
+                            "Matched \"${guard.evidence}\" — read-only hero/beast page.",
+                            fontSize = 11.sp
+                        )
+                    } else {
+                        Text(
+                            "No hero/beast landmark in ${guard.tokenCount} OCR token(s). Generic Might / Squad / Level text no longer stops Auto-Play.",
+                            fontSize = 11.sp
+                        )
+                    }
+                    Text(
+                        "at ${stamp(guard.at)}",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 

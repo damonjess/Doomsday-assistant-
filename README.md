@@ -15,7 +15,7 @@ Everything happens on the phone: no account, no server, no analytics.
 - **Collect Everything (optional)** — **🎁 Collect Everything** taps every visible Collect/Claim/Receive button, rescans, and repeats for up to five passes.
 - **Gem node finder** — **💎 Find Gem Nodes** scans the world map for gem-like crystal sprites and rings the candidates on screen for 15 seconds. **✖ Clear Map Markers** removes them early.
 - **Doomsday Commander (native planner)** — a Compose dashboard, ranked recommendation engine, upgrade planner, hero advisor, resources, events and local-only settings, all stored on the device. No game control or automation.
-- **Automation diagnostics** — **🧪 Automation Diagnostics** on the main screen shows the last captured frame's size and non-black percentage, the last OCR error/timeout and token list with boxes (first 100 on screen; every token in logcat), the planner's decision reason, the accessibility tap result and the last stop reason. Logs go to the `DoomsdayCapture` tag.
+- **Automation diagnostics** — **🧪 Automation Diagnostics** on the main screen shows the last captured frame's size, non-black percentage, age and whether it was produced after the last tap, the capture-versus-display size/rotation alignment with a safe tap test, the last OCR error/timeout and token list with boxes (first 100 on screen; every token in logcat), the planner's decision reason, the profile-page guard's verdict, the accessibility tap result and the last stop reason. Logs go to the `DoomsdayCapture` tag.
 - **Test OCR (no taps)** — captures exactly one frame and lists every OCR token and bounding box. Use **🧪 Test OCR** in the floating menu while the game is visible, or the button in Diagnostics to test the current screen. Auto-Play and Collect Everything must be stopped first.
 
 ## Doomsday Commander (native planner)
@@ -51,7 +51,7 @@ The APK is debug-signed. CI creates a fresh debug signing key for each workflow 
 - **Auto-Play:** double-tap the button, choose **▶ Auto-Play**, and leave the game on the screen you want it to drive. Choose **⏹ Stop Auto-Play** (or long-press the button) to end it.
 - **Collect Everything:** choose **🎁 Collect Everything** on a rewards screen.
 - **Gem nodes:** on the world map choose **💎 Find Gem Nodes**, then check each numbered ring yourself.
-- **Diagnose automation:** open **🧪 Automation Diagnostics** in the app. It shows whether frame capture worked, the last OCR token list, why the planner did or did not choose a button, and whether the accessibility tap was accepted. For a game frame, use **🧪 Test OCR** from the floating menu (nothing is tapped), then return to Diagnostics.
+- **Diagnose automation:** open **🧪 Automation Diagnostics** in the app. It shows whether frame capture worked (including whether the frame was produced after the last tap), whether the captured frame matches the display size and rotation, the last OCR token list, why the planner did or did not choose a button, whether the profile-page guard allowed the step, and whether the accessibility tap was accepted. For a game frame, use **🧪 Test OCR** from the floating menu (nothing is tapped), then return to Diagnostics. **Run tap alignment test** draws a magenta ring, taps it through the accessibility service and reports the offset between the tap, the ring's position in the captured frame and the targeted screen point; the ring overlay catches the tap, so nothing in the game is touched.
 - **Logcat:** `adb logcat -c && adb logcat -s DoomsdayCapture` shows the same pipeline events live: capture attempts, bitmap dimensions/non-black %, OCR success/failure/timeout and tokens, planner reason, and tap result.
 
 ## Build from source
@@ -84,6 +84,7 @@ App version lives in `app/build.gradle.kts` (`versionCode` / `versionName`).
 
 - OCR accuracy depends on the game's UI scale and font; unusual resolutions can misread values.
 - Auto-select only taps coordinates of hero names found in the screenshot, so it needs both recommended heroes visible and the game on the same screen/orientation as the capture.
+- Auto-Play waits up to 700 ms after each tap for a frame produced by the new screen. If a rotated or resized device stops matching the capture, Diagnostics shows a capture/display mismatch and the tap test fails; restart the assistant to recreate the capture session.
 - Game updates that move UI elements may require adjusting the crop regions in `ScreenRegionExtractor.kt`.
 - Auto-Play only recognises a short list of button labels (Skip, Next, Attack, Battle, Challenge, Fight, Start, Deploy, March, Rally, Collect, Claim, Receive, OK, Confirm, Close). A screen with different wording stops the loop with a message instead of tapping blindly.
 - Gem detection is colour-and-shape based, so the rings are candidates to check by eye. It works best at a medium or close zoom, and needs a rescan after the map is dragged.

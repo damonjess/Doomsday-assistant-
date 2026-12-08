@@ -37,6 +37,45 @@ class ScreenTypeDetector {
     private fun identifyByLandmarks(text: String): ScreenType = classifyLandmarks(text)
 
     companion object {
+        /**
+         * Landmarks that only a read-only hero/beast page shows.
+         *
+         * Generic words are deliberately absent: a battle HUD also prints "Might", "Squad" and
+         * "Level", and scoring those alone used to make Auto-Play stop on battle screens before the
+         * planner ever ran.
+         */
+        private val PROFILE_GUARD_LANDMARKS = listOf(
+            "hero talent",
+            "chronicles",
+            "skin",
+            "talent points",
+            "talent point",
+            "talent reset",
+            "hero skill info",
+            "upgrade preview",
+            "passive skill",
+            "active skill",
+            "hero armaments",
+            "armament attribute",
+            "quick equip",
+            "unequip all",
+            "beast info",
+            "biochemical beast",
+            "rank up",
+            "inheritance",
+            "chip array",
+            "beast development"
+        )
+
+        /**
+         * The landmark that marks a read-only capture page, or null when the page is safe to drive.
+         * Used by the Auto-Play guard instead of the broader screen score.
+         */
+        internal fun profilePageEvidence(text: String): String? {
+            val lower = text.lowercase()
+            return PROFILE_GUARD_LANDMARKS.firstOrNull { lower.contains(it) }
+        }
+
         /** Pure classifier kept accessible to regression tests for profile-first capture routing. */
         internal fun classifyLandmarks(text: String): ScreenType {
             val lower = text.lowercase()
