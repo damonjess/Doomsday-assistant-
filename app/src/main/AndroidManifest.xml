@@ -80,6 +80,15 @@
                 android:value="brief_capture_status" />
         </service>
 
+        <service android:name=".MapMarkerOverlayService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="map_markers" />
+        </service>
+
         <service android:name=".HeroPickerOverlay"
             android:enabled="true"
             android:exported="false"

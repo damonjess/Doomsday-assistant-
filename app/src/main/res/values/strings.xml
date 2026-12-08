@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">Doomsday Assistant</string>
     <string name="accessibility_service_label">Doomsday Arena Auto-Select</string>
-    <string name="accessibility_service_description">Lets the assistant tap your two recommended Arena of Doom heroes on the hero-selection grid. It only taps when you choose Auto-Select Best Pair from the floating button, and it never reads app or screen content on its own.</string>
+    <string name="accessibility_service_description">Lets the assistant tap game buttons when you start Auto-Select, Auto-Play or Collect Everything from the floating button. Auto-Play only taps a short, recognised game button and stops when it sees a purchase or revive prompt. The service never taps on its own and never reads app or screen content in the background.</string>
 </resources>

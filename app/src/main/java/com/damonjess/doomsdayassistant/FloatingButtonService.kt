@@ -250,6 +250,27 @@ class FloatingButtonService : Service() {
                 requestCapture(ScreenCaptureService.MODE_AUTO_SELECT)
                 true
             }
+            menu.add(if (ScreenCaptureService.isAutoPlaying()) "⏹ Stop Auto-Play" else "▶ Auto-Play").setOnMenuItemClickListener {
+                if (ScreenCaptureService.isAutoPlaying()) {
+                    stopAutoPlay()
+                } else {
+                    startAutomation(ScreenCaptureService.MODE_AUTO_PLAY, "Auto-Play is reading the screen…")
+                }
+                true
+            }
+            menu.add("🎁 Collect Everything").setOnMenuItemClickListener {
+                startAutomation(ScreenCaptureService.MODE_COLLECT_ALL, "Looking for collect buttons…")
+                true
+            }
+            menu.add("💎 Find Gem Nodes").setOnMenuItemClickListener {
+                requestCapture(ScreenCaptureService.MODE_MAP_SCAN)
+                true
+            }
+            menu.add("✖ Clear Map Markers").setOnMenuItemClickListener {
+                MapMarkerOverlayService.clear(this@FloatingButtonService)
+                Toast.makeText(this@FloatingButtonService, "Map markers cleared", Toast.LENGTH_SHORT).show()
+                true
+            }
             menu.add("Start Speedup Scan").setOnMenuItemClickListener {
                 requestCapture(ScreenCaptureService.MODE_SCAN_INVENTORY)
                 true
@@ -266,6 +287,39 @@ class FloatingButtonService : Service() {
                 true
             }
             show()
+        }
+    }
+
+    /** Starts a long-running automation loop without blocking the button on a single capture. */
+    private fun startAutomation(mode: String, message: String) {
+        if (ScreenCaptureState.resultCode != -1 || ScreenCaptureState.data == null) {
+            Toast.makeText(this, "Tap Start Assistant to renew screen capture", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        try {
+            val intent = Intent(this, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_CAPTURE
+                putExtra(ScreenCaptureService.EXTRA_MODE, mode)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (error: Exception) {
+            Log.e("DoomsdayCapture", "Automation start failed", error)
+            Toast.makeText(this, "Could not start — the button remains active", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopAutoPlay() {
+        try {
+            startService(Intent(this, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_STOP_AUTO_PLAY
+            })
+        } catch (error: Exception) {
+            Log.w("DoomsdayCapture", "Auto-Play was already stopped", error)
         }
     }
 

@@ -149,68 +149,19 @@ class StatsExtractor(private val bitmap: Bitmap) {
     private fun estimateGoldStars(bitmap: Bitmap): Int {
         val width = bitmap.width
         val height = bitmap.height
-        val visited = BooleanArray(width * height)
-        var stars = 0
-        // A single star is a small, roughly square gold icon. The crop can still brush against the
-        // gold LV badge ring, so anything much larger than a star is an ornament, not a star.
-        val maxStarWidth = width * 0.045f
-        val maxStarHeight = height * 0.09f
-
-        fun isGold(x: Int, y: Int): Boolean {
-            val hsv = FloatArray(3)
-            Color.colorToHSV(bitmap.getPixel(x, y), hsv)
-            val hue = hsv[0]
-            val saturation = hsv[1]
-            val value = hsv[2]
-            // Gold star icons retain their yellow hue across anti-aliasing, compression, and the
-            // game background better than a fixed RGB range.
-            return hue in 35f..55f && saturation > 0.45f && value > 0.55f
-        }
-
-        for (y in 0 until height step 2) {
-            for (x in 0 until width step 2) {
-                val index = y * width + x
-                if (visited[index] || !isGold(x, y)) continue
-                val queue = ArrayDeque<Pair<Int, Int>>()
-                queue.add(x to y)
-                visited[index] = true
-                var pixels = 0
-                var minX = x
-                var maxX = x
-                var minY = y
-                var maxY = y
-                while (queue.isNotEmpty()) {
-                    val (currentX, currentY) = queue.removeFirst()
-                    pixels++
-                    if (currentX < minX) minX = currentX
-                    if (currentX > maxX) maxX = currentX
-                    if (currentY < minY) minY = currentY
-                    if (currentY > maxY) maxY = currentY
-                    for (offsetX in -2..2 step 2) {
-                        for (offsetY in -2..2 step 2) {
-                            val nextX = currentX + offsetX
-                            val nextY = currentY + offsetY
-                            if (nextX !in 0 until width || nextY !in 0 until height) continue
-                            val nextIndex = nextY * width + nextX
-                            if (!visited[nextIndex] && isGold(nextX, nextY)) {
-                                visited[nextIndex] = true
-                                queue.add(nextX to nextY)
-                            }
-                        }
-                    }
-                }
-                // JPEG scaling can leave each icon as a smaller detected component.
-                val componentWidth = maxX - minX + 1
-                val componentHeight = maxY - minY + 1
-                if (pixels >= 12 &&
-                    componentWidth in 6..maxStarWidth.toInt() &&
-                    componentHeight in 6..maxStarHeight.toInt()
-                ) {
-                    stars++
-                }
+        if (width < 8 || height < 8) return 0
+        val hsv = FloatArray(3)
+        val mask = BooleanArray(width * height)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                Color.colorToHSV(bitmap.getPixel(x, y), hsv)
+                // Gold/yellow star icons keep their hue through anti-aliasing and JPEG scaling.
+                mask[y * width + x] = hsv[0] in 28f..62f && hsv[1] > 0.35f && hsv[2] > 0.5f
             }
         }
-        return stars.coerceIn(0, 12)
+        // Icon bounds are relative to the crop, not to an assumed star size. An absolute limit
+        // silently rejected every real star on high-resolution screens and returned 0.
+        return StarRowCounter.count(mask, width, height)
     }
 
     private fun ocr(imageBitmap: Bitmap): String {

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.PointF
 import android.hardware.display.DisplayManager
 import android.util.Log
 import android.hardware.display.VirtualDisplay
@@ -25,6 +26,7 @@ import android.os.Process
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.widget.Toast
+import java.util.Random
 
 class ScreenCaptureService : Service() {
 
@@ -36,6 +38,18 @@ class ScreenCaptureService : Service() {
     @Volatile private var captureInProgress = false
     private var inventorySession: InventoryScannerSession? = null
     private var isScanningInventory = false
+    private var autoPlayRunning = false
+    private var autoPlayWorker: HandlerThread? = null
+    private var autoPlayTaps = 0
+    private var autoPlayMisses = 0
+    private var autoPlayStartedAt = 0L
+    private var autoPlayStatusCounter = 0
+    private var collectRunning = false
+    private var collectWorker: HandlerThread? = null
+    private var collectPass = 0
+    private var collectTaps = 0
+    private var lastCollectSignature = ""
+    private val random = Random()
 
     companion object {
         const val EXTRA_MODE = "capture_mode"
@@ -45,9 +59,29 @@ class ScreenCaptureService : Service() {
         const val MODE_SAVE_ARENA = "save_arena"
         const val MODE_SCAN_INVENTORY = "scan_inventory"
         const val MODE_AUTO_SELECT = "auto_select"
+        const val MODE_AUTO_PLAY = "auto_play"
+        const val MODE_COLLECT_ALL = "collect_all"
+        const val MODE_MAP_SCAN = "map_scan"
         const val ACTION_STOP_INVENTORY = "com.damonjess.doomsdayassistant.STOP_INVENTORY"
+        const val ACTION_STOP_AUTO_PLAY = "com.damonjess.doomsdayassistant.STOP_AUTO_PLAY"
+        const val ACTION_STOP_COLLECT = "com.damonjess.doomsdayassistant.STOP_COLLECT"
         private const val NOTIF_ID = 1337
         private const val CHANNEL_ID = "doomsday_capture"
+        private const val AUTO_PLAY_MAX_TAPS = 800
+        private const val AUTO_PLAY_MAX_MS = 30 * 60_000L
+        private const val COLLECT_MAX_PASSES = 5
+
+        @Volatile private var autoPlayActive = false
+        fun isAutoPlaying(): Boolean = autoPlayActive
+
+        /** Capture pages are read-only targets; Auto-Play must never tab through them. */
+        private val PROFILE_SCREENS = setOf(
+            ScreenType.HERO_PROFILE,
+            ScreenType.TALENT_TREE,
+            ScreenType.SKILLS_DETAIL,
+            ScreenType.ARMAMENTS,
+            ScreenType.BEAST_INFO
+        )
     }
 
     override fun onCreate() {
@@ -69,6 +103,14 @@ class ScreenCaptureService : Service() {
             inventorySession = null
             CaptureStatusOverlayService.show(this, "Inventory Scan Stopped")
             FloatingButtonService.notifyCaptureFinished()
+            return START_NOT_STICKY
+        }
+        if (intent.action == ACTION_STOP_AUTO_PLAY) {
+            stopAutoPlay("Auto-Play stopped")
+            return START_NOT_STICKY
+        }
+        if (intent.action == ACTION_STOP_COLLECT) {
+            stopCollect("Collect stopped")
             return START_NOT_STICKY
         }
 
@@ -118,6 +160,8 @@ class ScreenCaptureService : Service() {
                     }
                     FloatingButtonService.notifyCaptureFinished()
                 }
+                MODE_AUTO_PLAY -> startAutoPlay()
+                MODE_COLLECT_ALL -> startCollectAll()
                 else -> {
                     if (captureInProgress) {
                         status("Still reading the previous page — please wait")
@@ -135,6 +179,8 @@ class ScreenCaptureService : Service() {
                             rawBitmap = captureScreenWithRetry()
                             if (rawBitmap != null && mode == MODE_AUTO_SELECT) {
                                 autoSelectFromScreen(rawBitmap)
+                            } else if (rawBitmap != null && mode == MODE_MAP_SCAN) {
+                                findGemNodes(rawBitmap)
                             } else if (rawBitmap != null) {
                                 // CRITICAL FIX: Trim off black letterbox borders before the analyzer runs
                                 // so the screen percentages align with the actual game UI.
@@ -176,14 +222,26 @@ class ScreenCaptureService : Service() {
                                         })
                                     }
                                     ScreenType.ARMAMENTS -> {
-                                        val savedHero = storage.saveArmamentsForActive(
-                                            ArmamentsScreenAnalyzer().analyze(croppedBitmap, detectedScreen.rawText)
-                                        )
-                                        status(if (savedHero != null) {
-                                            "Saved ${savedHero.name} Armaments"
+                                        val analysis = ArmamentsScreenAnalyzer().analyze(croppedBitmap, detectedScreen.rawText)
+                                        // Attach to the hero named on this page, never to whoever happened
+                                        // to be the last reviewed Profile.
+                                        val target = storage.findHeroByName(analysis.heroName)
+                                        if (target == null) {
+                                            status(
+                                                if (analysis.heroName.isBlank()) {
+                                                    "Could not read the hero name on this Armaments page — open that hero's Profile first"
+                                                } else {
+                                                    "Armaments are for ${analysis.heroName}, who is not in your roster — capture that Profile first"
+                                                }
+                                            )
                                         } else {
-                                            "Save a reviewed Hero Profile first"
-                                        })
+                                            val savedHero = storage.saveArmamentsFor(target, analysis)
+                                            status(if (savedHero != null) {
+                                                "Saved ${savedHero.name} Armaments"
+                                            } else {
+                                                "Could not save ${analysis.heroName}'s Armaments — capture that Profile again"
+                                            })
+                                        }
                                     }
                                     ScreenType.BEAST_INFO -> {
                                         val parsed = BeastScreenAnalyzer().analyze(croppedBitmap, detectedScreen.rawText)
@@ -425,6 +483,13 @@ class ScreenCaptureService : Service() {
     }
 
     private fun stopMe() {
+        autoPlayRunning = false
+        autoPlayActive = false
+        collectRunning = false
+        autoPlayWorker?.quitSafely()
+        collectWorker?.quitSafely()
+        autoPlayWorker = null
+        collectWorker = null
         isInitialized = false
         virtualDisplay?.release()
         virtualDisplay = null
@@ -441,6 +506,198 @@ class ScreenCaptureService : Service() {
         stopSelf()
     }
 
+    private fun startAutoPlay() {
+        if (autoPlayRunning) {
+            status("Auto-Play is already running")
+            return
+        }
+        if (!ArenaAutoSelectService.isRunning()) {
+            status("Turn on Doomsday Arena Auto-Select in Settings > Accessibility")
+            return
+        }
+        autoPlayRunning = true
+        autoPlayActive = true
+        autoPlayTaps = 0
+        autoPlayMisses = 0
+        autoPlayStatusCounter = 0
+        autoPlayStartedAt = System.currentTimeMillis()
+        status("Auto-Play started — open the screen you want it to drive")
+        val thread = HandlerThread("DoomsdayAutoPlay", Process.THREAD_PRIORITY_BACKGROUND)
+        thread.start()
+        autoPlayWorker = thread
+        val background = Handler(thread.looper)
+        background.post { autoPlayStep(background) }
+    }
+
+    /**
+     * One Auto-Play step: read the current screen, pick the single most useful visible button and
+     * tap its centre. Nothing is tapped when the screen is unknown or shows a spending dialog.
+     */
+    private fun autoPlayStep(background: Handler) {
+        if (!autoPlayRunning) {
+            autoPlayActive = false
+            return
+        }
+        if (autoPlayTaps >= AUTO_PLAY_MAX_TAPS ||
+            System.currentTimeMillis() - autoPlayStartedAt > AUTO_PLAY_MAX_MS
+        ) {
+            stopAutoPlay("Auto-Play reached its time limit")
+            return
+        }
+        val bitmap = captureScreenWithRetry()
+        if (bitmap == null) {
+            autoPlayMisses++
+            if (autoPlayMisses >= 3) {
+                stopAutoPlay("Auto-Play stopped — screen capture was lost")
+            } else {
+                background.postDelayed({ autoPlayStep(background) }, 1200L)
+            }
+            return
+        }
+        val tokens = ArenaScreenTextReader().read(bitmap)
+        val width = bitmap.width
+        val height = bitmap.height
+        bitmap.recycle()
+
+        val screenText = tokens.joinToString("\n") { it.text }
+        if (ScreenTypeDetector.classifyLandmarks(screenText) in PROFILE_SCREENS) {
+            stopAutoPlay("Auto-Play stopped — this looks like a hero or beast page")
+            return
+        }
+
+        val decision = AutoPlayPlanner.decide(tokens, width, height)
+        val blockedBy = decision.blockedBy
+        if (blockedBy != null) {
+            stopAutoPlay("Auto-Play stopped — \"$blockedBy\" popup, nothing was tapped")
+            return
+        }
+        val action = decision.action
+        if (action == null) {
+            autoPlayMisses++
+            if (autoPlayMisses >= 4) {
+                stopAutoPlay("Auto-Play stopped — no recognised button on this screen")
+            } else {
+                background.postDelayed({ autoPlayStep(background) }, 1000L)
+            }
+            return
+        }
+        autoPlayMisses = 0
+        autoPlayStatusCounter++
+        if (autoPlayStatusCounter % 8 == 1) {
+            mainHandler.post { status("Auto-Play: ${action.label}") }
+        }
+        ArenaAutoSelectService.tapAt(PointF(action.x, action.y)) { accepted ->
+            if (!accepted) {
+                stopAutoPlay("Auto-Play stopped — the game did not accept the tap")
+                return@tapAt
+            }
+            autoPlayTaps++
+            background.postDelayed({ autoPlayStep(background) }, 850L + random.nextInt(700).toLong())
+        }
+    }
+
+    private fun stopAutoPlay(message: String) {
+        val wasRunning = autoPlayRunning || autoPlayActive
+        autoPlayRunning = false
+        autoPlayActive = false
+        autoPlayWorker?.quitSafely()
+        autoPlayWorker = null
+        status(message)
+        if (wasRunning) FloatingButtonService.notifyCaptureFinished()
+    }
+
+    private fun startCollectAll() {
+        if (collectRunning) {
+            status("Collect is already running")
+            return
+        }
+        if (!ArenaAutoSelectService.isRunning()) {
+            status("Turn on Doomsday Arena Auto-Select in Settings > Accessibility")
+            return
+        }
+        collectRunning = true
+        collectPass = 0
+        collectTaps = 0
+        lastCollectSignature = ""
+        status("Collecting visible rewards…")
+        val thread = HandlerThread("DoomsdayCollect", Process.THREAD_PRIORITY_BACKGROUND)
+        thread.start()
+        collectWorker = thread
+        val background = Handler(thread.looper)
+        background.post { collectStep(background) }
+    }
+
+    private fun collectStep(background: Handler) {
+        if (!collectRunning) return
+        if (collectPass >= COLLECT_MAX_PASSES) {
+            stopCollect("Collect finished — checked $COLLECT_MAX_PASSES screens ($collectTaps buttons)")
+            return
+        }
+        val bitmap = captureScreenWithRetry()
+        if (bitmap == null) {
+            stopCollect("Collect stopped — screen capture was lost")
+            return
+        }
+        val tokens = ArenaScreenTextReader().read(bitmap)
+        val width = bitmap.width
+        val height = bitmap.height
+        bitmap.recycle()
+
+        val targets = AutoPlayPlanner.claimTargets(tokens, width, height)
+        if (targets.isEmpty()) {
+            stopCollect(
+                if (collectTaps == 0) "No collect buttons on this screen"
+                else "Collected $collectTaps button(s) — nothing else on this screen"
+            )
+            return
+        }
+        val signature = targets.joinToString("|") { "${it.label}@${it.x.toInt()},${it.y.toInt()}" }
+        if (signature == lastCollectSignature) {
+            stopCollect("Collect finished — the same buttons are still there ($collectTaps tapped)")
+            return
+        }
+        lastCollectSignature = signature
+
+        fun tapNext(index: Int) {
+            if (!collectRunning) return
+            if (index >= targets.size) {
+                collectPass++
+                background.postDelayed({ collectStep(background) }, 1200L)
+                return
+            }
+            val target = targets[index]
+            ArenaAutoSelectService.tapAt(PointF(target.x, target.y)) { accepted ->
+                if (!accepted) {
+                    stopCollect("Collect stopped — the game did not accept a tap")
+                    return@tapAt
+                }
+                collectTaps++
+                background.postDelayed({ tapNext(index + 1) }, 550L)
+            }
+        }
+        mainHandler.post { status("Collecting ${targets.size} button(s)…") }
+        tapNext(0)
+    }
+
+    private fun stopCollect(message: String) {
+        val wasRunning = collectRunning
+        collectRunning = false
+        collectWorker?.quitSafely()
+        collectWorker = null
+        status(message)
+        if (wasRunning) FloatingButtonService.notifyCaptureFinished()
+    }
+
+    private fun findGemNodes(bitmap: Bitmap) {
+        val nodes = MapNodeDetector.detect(bitmap)
+        if (nodes.isEmpty()) {
+            status("No gem-like nodes in view — zoom out a step and scan again")
+            return
+        }
+        MapMarkerOverlayService.show(this, nodes)
+        status("Found ${nodes.size} gem candidate(s) — rings clear in ${MapMarkerOverlayService.DISMISS_SECONDS}s")
+    }
+
     private fun status(message: String) {
         try {
             CaptureStatusOverlayService.show(this, message)
@@ -453,6 +710,17 @@ class ScreenCaptureService : Service() {
         mainHandler.post {
             Toast.makeText(this@ScreenCaptureService, message, Toast.LENGTH_LONG).show()
         }
+    }
+
+    override fun onDestroy() {
+        autoPlayRunning = false
+        autoPlayActive = false
+        collectRunning = false
+        autoPlayWorker?.quitSafely()
+        collectWorker?.quitSafely()
+        autoPlayWorker = null
+        collectWorker = null
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

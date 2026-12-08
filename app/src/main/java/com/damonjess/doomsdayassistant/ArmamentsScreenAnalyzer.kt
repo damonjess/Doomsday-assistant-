@@ -41,7 +41,48 @@ class ArmamentsScreenAnalyzer {
         for (name in known) {
             if (text.contains(name, ignoreCase = true)) return name
         }
-        return text.lines().firstOrNull { it.length > 3 } ?: "Unknown"
+        // Never fall back to "the first line": the header also prints the faction banner
+        // ("Scorched Earth Wanderer") and the squad/tag chips, which are not hero names.
+        return pickHeroName(text)
+    }
+
+    companion object {
+        private val NAME_STOP_WORDS = listOf(
+            "armament", "armaments", "attribute", "attributes", "overview", "basic",
+            "infantry", "rider", "hunter", "squad", "general", "skills", "skill",
+            "scorched", "earth", "wanderer", "wanderers", "brotherhood", "outlaws",
+            "outlaw", "survivors", "survivor", "scientists", "scientist", "leader",
+            "hero", "equip", "unequip", "quick", "might", "power", "lethality",
+            "increase", "increases", "gain", "gains", "shelter", "interact", "only"
+        )
+
+        /**
+         * Picks the hero name line from an Armaments header crop. The header also shows the faction
+         * ("Scorched Earth Wanderer") and chips such as "Infantry Squad", "General" and "Skills";
+         * those must never be mistaken for the hero and saved onto someone else's record.
+         */
+        internal fun pickHeroName(text: String): String = text.lineSequence()
+            .map { line ->
+                line.replace(Regex("""[^\p{L}\p{N}' -]"""), " ")
+                    .replace(Regex("""\s+"""), " ")
+                    .trim()
+            }
+            .filter { line -> line.length in 3..40 }
+            .map { line -> line to line.split(' ') }
+            .filter { (_, words) -> words.size in 2..4 }
+            .filter { (_, words) ->
+                words.none { word -> NAME_STOP_WORDS.any { it.equals(word, ignoreCase = true) } }
+            }
+            .filter { (_, words) ->
+                words.all { word -> word.firstOrNull()?.isUpperCase() == true || word.length <= 2 }
+            }
+            .sortedWith(
+                compareByDescending<Pair<String, List<String>>> { it.second.size }
+                    .thenByDescending { it.first.length }
+            )
+            .firstOrNull()
+            ?.first
+            .orEmpty()
     }
 
     private fun extractAttributes(text: String): GearAttributes {

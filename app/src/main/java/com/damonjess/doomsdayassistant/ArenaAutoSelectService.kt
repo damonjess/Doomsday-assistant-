@@ -75,6 +75,27 @@ class ArenaAutoSelectService : AccessibilityService() {
         mainHandler.post { tapAt(0) }
     }
 
+    private fun dispatchTap(point: PointF, durationMs: Long, onDone: (Boolean) -> Unit) {
+        val path = Path().apply { moveTo(point.x, point.y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
+            .build()
+        val started = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(description: GestureDescription?) {
+                onDone(true)
+            }
+
+            override fun onCancelled(description: GestureDescription?) {
+                Log.w(TAG, "Tap was cancelled")
+                onDone(false)
+            }
+        }, null)
+        if (!started) {
+            Log.w(TAG, "Could not dispatch tap")
+            onDone(false)
+        }
+    }
+
     companion object {
         private const val TAG = "DoomsdayCapture"
         private const val TAP_DURATION_MS = 90L
@@ -107,6 +128,16 @@ class ArenaAutoSelectService : AccessibilityService() {
                 return
             }
             service.dispatchSequence(points, onProgress, onFinish)
+        }
+
+        /** Taps a single point; used by Auto-Play, Collect Everything and the map scans. */
+        fun tapAt(point: PointF, onDone: (Boolean) -> Unit) {
+            val service = instance
+            if (service == null) {
+                onDone(false)
+                return
+            }
+            service.dispatchTap(point, TAP_DURATION_MS, onDone)
         }
     }
 }

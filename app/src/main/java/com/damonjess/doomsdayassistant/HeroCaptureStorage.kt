@@ -92,6 +92,15 @@ class HeroCaptureStorage(context: Context) {
 
     fun saveArmamentsForActive(analysis: ArmamentsScreenAnalyzer.ArmamentsAnalysis): CapturedHero? {
         val active = getActiveHero()?.takeIf { it.profileVerified } ?: return null
+        return saveArmamentsFor(active, analysis)
+    }
+
+    /**
+     * Saves Armaments onto the hero whose name is printed on the page. The active hero is only the
+     * last reviewed Profile, which may be someone else entirely.
+     */
+    fun saveArmamentsFor(hero: CapturedHero, analysis: ArmamentsScreenAnalyzer.ArmamentsAnalysis): CapturedHero? {
+        val active = getAllHeroes().firstOrNull { it.heroId == hero.heroId } ?: return null
         
         val summary = if (analysis.gearSlots.isEmpty()) "No gear detected." else 
             analysis.gearSlots.joinToString(", ") { "${it.position} (${it.rarity})" }
@@ -141,6 +150,18 @@ class HeroCaptureStorage(context: Context) {
     }
 
     fun hasHero(heroId: String): Boolean = getAllHeroes().any { it.heroId == heroId }
+
+    /** Resolves a name read from a game header to a saved hero, tolerating OCR spacing differences. */
+    fun findHeroByName(name: String): CapturedHero? {
+        val needle = CaptureParsing.compact(name)
+        if (needle.length < 4) return null
+        val heroes = getAllHeroes()
+        heroes.firstOrNull { CaptureParsing.compact(it.name) == needle }?.let { return it }
+        return heroes.firstOrNull { hero ->
+            val compact = CaptureParsing.compact(hero.name)
+            compact.isNotEmpty() && (compact.contains(needle) || needle.contains(compact))
+        }
+    }
 
     fun getAllBeasts(): List<Beast> {
         val jsonStr = prefs.getString(KEY_BEASTS, "[]") ?: "[]"

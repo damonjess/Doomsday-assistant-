@@ -11,6 +11,9 @@ Everything happens on the phone: no account, no server, no analytics.
 - **Beast capture** — detects Beast Info pages and stores Biochemical Beasts (type/terrain, rarity, level, tier, ATK/DEF/HP). Capturing the same beast again updates the existing record instead of duplicating it.
 - **Arena of Doom pairing** — recommends the best 2-hero pair from the heroes you actually own, weighted by skill levels, and recommends which 2 Biochemical Beasts to pair (Leader/Support, type cycle Water → Fire → Grass → Water, Physical neutral).
 - **Auto-select (optional)** — with the accessibility helper enabled, the floating button's **🎯 Auto-Select Best Pair** action taps the recommended heroes in-game. It only taps hero-name labels that are visible on the freshly captured screen; if a recommended hero is not on screen it tells you which one to scroll to. Confirming the formation is still your tap.
+- **Auto-Play (optional)** — **▶ Auto-Play** reads the current screen, finds the next sensible button (Skip, Next, Attack, Collect, OK…) and taps it, repeating until you stop it or 30 minutes pass. It never taps a purchase or revive prompt: it stops and tells you what it saw.
+- **Collect Everything (optional)** — **🎁 Collect Everything** taps every visible Collect/Claim/Receive button, rescans, and repeats for up to five passes.
+- **Gem node finder** — **💎 Find Gem Nodes** scans the world map for gem-like crystal sprites and rings the candidates on screen for 15 seconds. **✖ Clear Map Markers** removes them early.
 
 ## Install
 
@@ -26,6 +29,10 @@ The APK is debug-signed, so it installs over another debug build but not over a 
 - **Capture a hero:** open the hero's page in game, tap the floating button, wait for the toast. Repeat on the skills/talents/armaments pages.
 - **Capture a beast:** open the beast's Beast Info page, tap the floating button. It is saved straight away.
 - **Arena:** open **Arena of Doom** in the app to see the recommended pair, then in game open the floating button menu and choose **🎯 Auto-Select Best Pair**.
+- **Armaments:** open the hero's Hero Armaments page and tap the button. The page is saved to the hero named on it, not to whichever Profile you reviewed last.
+- **Auto-Play:** double-tap the button, choose **▶ Auto-Play**, and leave the game on the screen you want it to drive. Choose **⏹ Stop Auto-Play** (or long-press the button) to end it.
+- **Collect Everything:** choose **🎁 Collect Everything** on a rewards screen.
+- **Gem nodes:** on the world map choose **💎 Find Gem Nodes**, then check each numbered ring yourself.
 
 ## Build from source
 
@@ -58,6 +65,9 @@ App version lives in `app/build.gradle.kts` (`versionCode` / `versionName`).
 - OCR accuracy depends on the game's UI scale and font; unusual resolutions can misread values.
 - Auto-select only taps coordinates of hero names found in the screenshot, so it needs both recommended heroes visible and the game on the same screen/orientation as the capture.
 - Game updates that move UI elements may require adjusting the crop regions in `ScreenRegionExtractor.kt`.
+- Auto-Play only recognises a short list of button labels (Skip, Next, Attack, Battle, Challenge, Fight, Start, Deploy, March, Rally, Collect, Claim, Receive, OK, Confirm, Close). A screen with different wording stops the loop with a message instead of tapping blindly.
+- Gem detection is colour-and-shape based, so the rings are candidates to check by eye. It works best at a medium or close zoom, and needs a rescan after the map is dragged.
+- Stars are counted from the gold star row. If a device renders them in another colour they still have to be confirmed in the review form.
 
 ## Tech
 
