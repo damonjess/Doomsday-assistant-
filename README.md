@@ -15,6 +15,8 @@ Everything happens on the phone: no account, no server, no analytics.
 - **Collect Everything (optional)** — **🎁 Collect Everything** taps every visible Collect/Claim/Receive button, rescans, and repeats for up to five passes.
 - **Gem node finder** — **💎 Find Gem Nodes** scans the world map for gem-like crystal sprites and rings the candidates on screen for 15 seconds. **✖ Clear Map Markers** removes them early.
 - **Doomsday Commander (native planner)** — a Compose dashboard, ranked recommendation engine, upgrade planner, hero advisor, resources, events and local-only settings, all stored on the device. No game control or automation.
+- **Automation diagnostics** — **🧪 Automation Diagnostics** on the main screen shows the last captured frame's size and non-black percentage, the last OCR error/timeout and token list with boxes (first 100 on screen; every token in logcat), the planner's decision reason, the accessibility tap result and the last stop reason. Logs go to the `DoomsdayCapture` tag.
+- **Test OCR (no taps)** — captures exactly one frame and lists every OCR token and bounding box. Use **🧪 Test OCR** in the floating menu while the game is visible, or the button in Diagnostics to test the current screen. Auto-Play and Collect Everything must be stopped first.
 
 ## Doomsday Commander (native planner)
 
@@ -49,6 +51,8 @@ The APK is debug-signed. CI creates a fresh debug signing key for each workflow 
 - **Auto-Play:** double-tap the button, choose **▶ Auto-Play**, and leave the game on the screen you want it to drive. Choose **⏹ Stop Auto-Play** (or long-press the button) to end it.
 - **Collect Everything:** choose **🎁 Collect Everything** on a rewards screen.
 - **Gem nodes:** on the world map choose **💎 Find Gem Nodes**, then check each numbered ring yourself.
+- **Diagnose automation:** open **🧪 Automation Diagnostics** in the app. It shows whether frame capture worked, the last OCR token list, why the planner did or did not choose a button, and whether the accessibility tap was accepted. For a game frame, use **🧪 Test OCR** from the floating menu (nothing is tapped), then return to Diagnostics.
+- **Logcat:** `adb logcat -c && adb logcat -s DoomsdayCapture` shows the same pipeline events live: capture attempts, bitmap dimensions/non-black %, OCR success/failure/timeout and tokens, planner reason, and tap result.
 
 ## Build from source
 

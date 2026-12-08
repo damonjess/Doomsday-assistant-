@@ -134,10 +134,21 @@ class ArenaAutoSelectService : AccessibilityService() {
         fun tapAt(point: PointF, onDone: (Boolean) -> Unit) {
             val service = instance
             if (service == null) {
+                Log.w(
+                    TAG,
+                    "tapAt(${point.x.toInt()}, ${point.y.toInt()}) returned false: " +
+                        "accessibility service is not connected"
+                )
                 onDone(false)
                 return
             }
-            service.dispatchTap(point, TAP_DURATION_MS, onDone)
+            service.dispatchTap(point, TAP_DURATION_MS) { accepted ->
+                Log.d(
+                    TAG,
+                    "tapAt(${point.x.toInt()}, ${point.y.toInt()}) returned $accepted"
+                )
+                onDone(accepted)
+            }
         }
     }
 }

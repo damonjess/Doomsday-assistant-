@@ -25,6 +25,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var arenaButton: Button
     private lateinit var marchOptimizerButton: Button
     private lateinit var commanderButton: Button
+    private lateinit var diagnosticsButton: Button
 
     private lateinit var storage: HeroCaptureStorage
     private lateinit var drafts: ProfileReviewDraftStore
@@ -40,6 +41,7 @@ class MainActivity : AppCompatActivity() {
         arenaButton = findViewById(R.id.arena_button)
         marchOptimizerButton = findViewById(R.id.march_optimizer_button)
         commanderButton = findViewById(R.id.commander_button)
+        diagnosticsButton = findViewById(R.id.automation_diagnostics_button)
 
         storage = HeroCaptureStorage(this)
         drafts = ProfileReviewDraftStore(this)
@@ -78,6 +80,10 @@ class MainActivity : AppCompatActivity() {
 
         commanderButton.setOnClickListener {
             startActivity(Intent(this, CommanderActivity::class.java))
+        }
+
+        diagnosticsButton.setOnClickListener {
+            startActivity(Intent(this, AutomationDiagnosticsActivity::class.java))
         }
     }
 

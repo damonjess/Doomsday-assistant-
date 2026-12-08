@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:background="#1a1a2e">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
     android:orientation="vertical"
     android:padding="24dp"
-    android:background="#1a1a2e"
     android:gravity="center">
 
     <TextView
@@ -98,6 +103,17 @@
         android:textColor="#ffffff"
         android:padding="16dp"
         android:textStyle="bold"
+        android:layout_marginBottom="12dp" />
+
+    <Button
+        android:id="@+id/automation_diagnostics_button"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="🧪 Automation Diagnostics"
+        android:backgroundTint="#37474f"
+        android:textColor="#ffffff"
+        android:padding="16dp"
+        android:textStyle="bold"
         android:layout_marginBottom="24dp" />
 
     <TextView
@@ -111,3 +127,4 @@
         android:lineSpacingMultiplier="1.4" />
 
 </LinearLayout>
+</ScrollView>

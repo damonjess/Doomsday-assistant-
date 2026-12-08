@@ -262,6 +262,10 @@ class FloatingButtonService : Service() {
                 startAutomation(ScreenCaptureService.MODE_COLLECT_ALL, "Looking for collect buttons…")
                 true
             }
+            menu.add("🧪 Test OCR (no taps)").setOnMenuItemClickListener {
+                startTestOcr()
+                true
+            }
             menu.add("💎 Find Gem Nodes").setOnMenuItemClickListener {
                 requestCapture(ScreenCaptureService.MODE_MAP_SCAN)
                 true
@@ -310,6 +314,28 @@ class FloatingButtonService : Service() {
         } catch (error: Exception) {
             Log.e("DoomsdayCapture", "Automation start failed", error)
             Toast.makeText(this, "Could not start — the button remains active", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Captures one frame for the Diagnostics screen; never taps. */
+    private fun startTestOcr() {
+        if (ScreenCaptureState.resultCode != -1 || ScreenCaptureState.data == null) {
+            Toast.makeText(this, "Tap Start Assistant to set up screen capture first", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val intent = Intent(this, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_TEST_OCR
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            Toast.makeText(this, "Reading one frame — nothing will be tapped", Toast.LENGTH_SHORT).show()
+        } catch (error: Exception) {
+            Log.e("DoomsdayCapture", "Test OCR start failed", error)
+            Toast.makeText(this, "Could not start Test OCR", Toast.LENGTH_LONG).show()
         }
     }
 

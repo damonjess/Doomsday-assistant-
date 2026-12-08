@@ -42,6 +42,11 @@
             android:label="Doomsday Commander"
             android:theme="@style/Theme.DoomsdayAssistant" />
 
+        <activity android:name=".AutomationDiagnosticsActivity"
+            android:exported="false"
+            android:label="Automation Diagnostics"
+            android:theme="@style/Theme.DoomsdayAssistant" />
+
         <activity android:name=".HeroAnalysisActivity"
             android:exported="false"
             android:label="Hero Analysis"

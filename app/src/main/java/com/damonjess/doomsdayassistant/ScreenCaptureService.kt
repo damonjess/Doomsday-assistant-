@@ -65,6 +65,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP_INVENTORY = "com.damonjess.doomsdayassistant.STOP_INVENTORY"
         const val ACTION_STOP_AUTO_PLAY = "com.damonjess.doomsdayassistant.STOP_AUTO_PLAY"
         const val ACTION_STOP_COLLECT = "com.damonjess.doomsdayassistant.STOP_COLLECT"
+        const val ACTION_TEST_OCR = "com.damonjess.doomsdayassistant.TEST_OCR"
         private const val NOTIF_ID = 1337
         private const val CHANNEL_ID = "doomsday_capture"
         private const val AUTO_PLAY_MAX_TAPS = 800
@@ -127,6 +128,8 @@ class ScreenCaptureService : Service() {
             val rc = ScreenCaptureState.resultCode
             val d = ScreenCaptureState.data
             if (rc == 0 || d == null) {
+                Log.e("DoomsdayCapture", "Screen capture not ready: resultCode=$rc, data=${d != null}")
+                AutomationDiagnostics.recordStop("Screen capture not ready — start the assistant from the app first")
                 toast("⚠️ Start the assistant from the app first!")
                 stopMe()
                 return START_NOT_STICKY
@@ -148,6 +151,13 @@ class ScreenCaptureService : Service() {
 
         if (!isInitialized) {
             initProjection()
+        }
+
+        if (intent?.action == ACTION_TEST_OCR) {
+            Log.d("DoomsdayCapture", "AUTOMATION STATE: Test OCR requested")
+            AutomationDiagnostics.recordState("Test OCR requested")
+            runTestOcr()
+            return START_NOT_STICKY
         }
 
         if (intent?.action == ACTION_CAPTURE) {
@@ -177,6 +187,9 @@ class ScreenCaptureService : Service() {
                         try {
                             Thread.sleep(350)
                             rawBitmap = captureScreenWithRetry()
+                            if (rawBitmap != null) {
+                                logBitmap(rawBitmap, "Capture($mode)")
+                            }
                             if (rawBitmap != null && mode == MODE_AUTO_SELECT) {
                                 autoSelectFromScreen(rawBitmap)
                             } else if (rawBitmap != null && mode == MODE_MAP_SCAN) {
@@ -362,11 +375,31 @@ class ScreenCaptureService : Service() {
     }
 
     private fun captureScreenWithRetry(): Bitmap? {
-        repeat(6) {
-            captureScreen()?.let { return it }
+        repeat(6) { attempt ->
+            captureScreen()?.let { bitmap ->
+                Log.d("DoomsdayCapture", "captureScreenWithRetry succeeded on attempt ${attempt + 1}/6")
+                return bitmap
+            }
+            Log.w("DoomsdayCapture", "captureScreenWithRetry attempt ${attempt + 1}/6 returned null")
             Thread.sleep(125)
         }
+        Log.e("DoomsdayCapture", "captureScreenWithRetry FAILED after 6 attempts")
+        AutomationDiagnostics.recordCaptureError("captureScreenWithRetry returned null after 6 attempts")
         return null
+    }
+
+    /** Logs and records the frame size plus how much of it is non-black. */
+    private fun logBitmap(bitmap: Bitmap, stage: String) {
+        val stats = AutomationDiagnostics.analyse(bitmap)
+        AutomationDiagnostics.recordCapture(bitmap.width, bitmap.height, stats)
+        Log.d(
+            "DoomsdayCapture",
+            "$stage bitmap ${bitmap.width}x${bitmap.height}, " +
+                "non-black=${stats.nonBlackPercent}%, blank=${stats.blank}"
+        )
+        if (stats.blank) {
+            Log.w("DoomsdayCapture", "$stage bitmap looks blank/black — MediaProjection frame may be unusable")
+        }
     }
 
     private fun captureScreen(): Bitmap? {
@@ -384,7 +417,9 @@ class ScreenCaptureService : Service() {
                 Bitmap.Config.ARGB_8888
             )
             bitmap.copyPixelsFromBuffer(buffer)
-            return Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
+            val cropped = Bitmap.createBitmap(bitmap, 0, 0, image.width, image.height)
+            if (cropped !== bitmap) bitmap.recycle()
+            return cropped
         } finally {
             image.close()
         }
@@ -396,6 +431,8 @@ class ScreenCaptureService : Service() {
      * surface used by the profile analyzers.
      */
     private fun autoSelectFromScreen(bitmap: Bitmap) {
+        Log.d("DoomsdayCapture", "AUTOMATION STATE: Auto-Select started")
+        AutomationDiagnostics.recordState("Auto-Select started")
         val roster = storage.getReviewedHeroes()
         if (roster.size < 2) {
             status("Capture and review two hero Profiles before auto-selecting an Arena pair")
@@ -512,9 +549,12 @@ class ScreenCaptureService : Service() {
             return
         }
         if (!ArenaAutoSelectService.isRunning()) {
+            AutomationDiagnostics.recordStop("Auto-Play not started — accessibility service is not connected")
             status("Turn on Doomsday Arena Auto-Select in Settings > Accessibility")
             return
         }
+        Log.d("DoomsdayCapture", "AUTOMATION STATE: Auto-Play started")
+        AutomationDiagnostics.recordState("Auto-Play started")
         autoPlayRunning = true
         autoPlayActive = true
         autoPlayTaps = 0
@@ -546,6 +586,9 @@ class ScreenCaptureService : Service() {
         }
         val bitmap = captureScreenWithRetry()
         if (bitmap == null) {
+            Log.w("DoomsdayCapture", "Auto-Play step: capture returned null (miss ${autoPlayMisses + 1}/3)")
+            AutomationDiagnostics.recordCaptureError("Auto-Play capture returned null")
+            AutomationDiagnostics.recordState("Auto-Play capture failed")
             autoPlayMisses++
             if (autoPlayMisses >= 3) {
                 stopAutoPlay("Auto-Play stopped — screen capture was lost")
@@ -554,7 +597,9 @@ class ScreenCaptureService : Service() {
             }
             return
         }
+        logBitmap(bitmap, "Auto-Play")
         val tokens = ArenaScreenTextReader().read(bitmap)
+        Log.d("DoomsdayCapture", "Auto-Play OCR tokens: ${tokens.size}")
         val width = bitmap.width
         val height = bitmap.height
         bitmap.recycle()
@@ -566,6 +611,13 @@ class ScreenCaptureService : Service() {
         }
 
         val decision = AutoPlayPlanner.decide(tokens, width, height)
+        Log.d(
+            "DoomsdayCapture",
+            "Auto-Play planner: ${decision.reason} — ${decision.detail}"
+        )
+        AutomationDiagnostics.recordPlanner(
+            "Auto-Play", decision.reason.name, decision.detail, tokens.size
+        )
         val blockedBy = decision.blockedBy
         if (blockedBy != null) {
             stopAutoPlay("Auto-Play stopped — \"$blockedBy\" popup, nothing was tapped")
@@ -574,6 +626,10 @@ class ScreenCaptureService : Service() {
         val action = decision.action
         if (action == null) {
             autoPlayMisses++
+            Log.d("DoomsdayCapture", "Auto-Play no action (miss $autoPlayMisses/4): ${decision.reason} ${decision.detail}")
+            AutomationDiagnostics.recordState(
+                "Auto-Play retry $autoPlayMisses/4: ${decision.reason}"
+            )
             if (autoPlayMisses >= 4) {
                 stopAutoPlay("Auto-Play stopped — no recognised button on this screen")
             } else {
@@ -586,7 +642,17 @@ class ScreenCaptureService : Service() {
         if (autoPlayStatusCounter % 8 == 1) {
             mainHandler.post { status("Auto-Play: ${action.label}") }
         }
+        AutomationDiagnostics.recordState("Auto-Play tapping \"${action.label}\"")
         ArenaAutoSelectService.tapAt(PointF(action.x, action.y)) { accepted ->
+            Log.d(
+                "DoomsdayCapture",
+                "Auto-Play tapAt result=$accepted for \"${action.label}\" " +
+                    "at (${action.x.toInt()}, ${action.y.toInt()})"
+            )
+            AutomationDiagnostics.recordGesture(
+                accepted,
+                "Auto-Play: ${action.label} @ (${action.x.toInt()}, ${action.y.toInt()})"
+            )
             if (!accepted) {
                 stopAutoPlay("Auto-Play stopped — the game did not accept the tap")
                 return@tapAt
@@ -598,6 +664,8 @@ class ScreenCaptureService : Service() {
 
     private fun stopAutoPlay(message: String) {
         val wasRunning = autoPlayRunning || autoPlayActive
+        Log.d("DoomsdayCapture", "AUTOMATION STATE: Auto-Play stopped — $message")
+        AutomationDiagnostics.recordStop(message)
         autoPlayRunning = false
         autoPlayActive = false
         autoPlayWorker?.quitSafely()
@@ -612,9 +680,12 @@ class ScreenCaptureService : Service() {
             return
         }
         if (!ArenaAutoSelectService.isRunning()) {
+            AutomationDiagnostics.recordStop("Collect not started — accessibility service is not connected")
             status("Turn on Doomsday Arena Auto-Select in Settings > Accessibility")
             return
         }
+        Log.d("DoomsdayCapture", "AUTOMATION STATE: Collect Everything started")
+        AutomationDiagnostics.recordState("Collect Everything started")
         collectRunning = true
         collectPass = 0
         collectTaps = 0
@@ -635,15 +706,31 @@ class ScreenCaptureService : Service() {
         }
         val bitmap = captureScreenWithRetry()
         if (bitmap == null) {
+            Log.w("DoomsdayCapture", "Collect step: capture returned null")
+            AutomationDiagnostics.recordCaptureError("Collect capture returned null")
+            AutomationDiagnostics.recordState("Collect capture failed")
             stopCollect("Collect stopped — screen capture was lost")
             return
         }
+        logBitmap(bitmap, "Collect Everything")
         val tokens = ArenaScreenTextReader().read(bitmap)
+        Log.d("DoomsdayCapture", "Collect OCR tokens: ${tokens.size}")
         val width = bitmap.width
         val height = bitmap.height
         bitmap.recycle()
 
         val targets = AutoPlayPlanner.claimTargets(tokens, width, height)
+        Log.d("DoomsdayCapture", "Collect planner: ${targets.size} target(s) in ${tokens.size} OCR token(s)")
+        AutomationDiagnostics.recordPlanner(
+            "Collect Everything",
+            if (targets.isEmpty()) "NO_TARGETS" else "TARGETS",
+            if (targets.isEmpty()) {
+                "No collect/claim box in ${tokens.size} OCR token(s). Bounds are 0.8% height / 1.5% width."
+            } else {
+                "Found ${targets.size}: ${targets.joinToString { it.label }}"
+            },
+            tokens.size
+        )
         if (targets.isEmpty()) {
             stopCollect(
                 if (collectTaps == 0) "No collect buttons on this screen"
@@ -667,6 +754,15 @@ class ScreenCaptureService : Service() {
             }
             val target = targets[index]
             ArenaAutoSelectService.tapAt(PointF(target.x, target.y)) { accepted ->
+                Log.d(
+                    "DoomsdayCapture",
+                    "Collect tapAt result=$accepted for \"${target.label}\" " +
+                        "at (${target.x.toInt()}, ${target.y.toInt()})"
+                )
+                AutomationDiagnostics.recordGesture(
+                    accepted,
+                    "Collect: ${target.label} @ (${target.x.toInt()}, ${target.y.toInt()})"
+                )
                 if (!accepted) {
                     stopCollect("Collect stopped — the game did not accept a tap")
                     return@tapAt
@@ -681,11 +777,82 @@ class ScreenCaptureService : Service() {
 
     private fun stopCollect(message: String) {
         val wasRunning = collectRunning
+        Log.d("DoomsdayCapture", "AUTOMATION STATE: Collect stopped — $message")
+        AutomationDiagnostics.recordStop(message)
         collectRunning = false
         collectWorker?.quitSafely()
         collectWorker = null
         status(message)
         if (wasRunning) FloatingButtonService.notifyCaptureFinished()
+    }
+
+    /**
+     * Captures exactly one frame and reports every OCR token. Never taps the game.
+     * Triggered from the Diagnostics screen's Test OCR button.
+     */
+    private fun runTestOcr() {
+        if (captureInProgress) {
+            val message = "Test OCR paused: another capture is still running"
+            Log.w("DoomsdayCapture", message)
+            AutomationDiagnostics.recordTestOcrFailure(message)
+            status("Another capture is running — try Test OCR again")
+            return
+        }
+        if (autoPlayRunning || collectRunning) {
+            val message = "Test OCR paused: stop Auto-Play / Collect Everything first"
+            Log.w("DoomsdayCapture", message)
+            AutomationDiagnostics.recordTestOcrFailure(message)
+            status("Stop Auto-Play or Collect Everything before Test OCR")
+            return
+        }
+        if (!isInitialized || ScreenCaptureState.mediaProjection == null) {
+            val message = "Test OCR failed: screen capture is not initialised"
+            Log.e("DoomsdayCapture", message)
+            AutomationDiagnostics.recordTestOcrFailure(message)
+            status("Test OCR failed — start the assistant first")
+            return
+        }
+        status("Test OCR: capturing one frame (nothing will be tapped)…")
+        val thread = HandlerThread("DoomsdayTestOcr", Process.THREAD_PRIORITY_BACKGROUND)
+        thread.start()
+        Handler(thread.looper).post {
+            try {
+                Thread.sleep(350)
+                val bitmap = captureScreenWithRetry()
+                if (bitmap == null) {
+                    val message = "Test OCR: capture returned null after retries"
+                    Log.e("DoomsdayCapture", message)
+                    AutomationDiagnostics.recordTestOcrFailure(message)
+                    mainHandler.post { status("Test OCR failed — no frame captured") }
+                } else {
+                    logBitmap(bitmap, "Test OCR")
+                    val result = ArenaScreenTextReader().readDetailed(bitmap, isTest = true)
+                    Log.d(
+                        "DoomsdayCapture",
+                        "Test OCR finished: tokens=${result.tokens.size}, " +
+                            "error=${result.error}, timedOut=${result.timedOut}, " +
+                            "elapsed=${result.elapsedMs}ms"
+                    )
+                    val message = when {
+                        result.timedOut -> "Test OCR timed out after 6s — see Diagnostics"
+                        result.error != null -> "Test OCR error: ${result.error}"
+                        result.tokens.isEmpty() -> "Test OCR read 0 tokens — frame may be black or blurred"
+                        else -> "Test OCR: ${result.tokens.size} token(s) — see Diagnostics"
+                    }
+                    mainHandler.post { status(message) }
+                    bitmap.recycle()
+                }
+            } catch (error: Exception) {
+                Log.e("DoomsdayCapture", "Test OCR failed", error)
+                AutomationDiagnostics.recordTestOcrFailure(
+                    "Test OCR exception: ${error.message ?: error.javaClass.simpleName}"
+                )
+                mainHandler.post { status("Test OCR failed — see Diagnostics") }
+            } finally {
+                thread.quitSafely()
+                FloatingButtonService.notifyCaptureFinished()
+            }
+        }
     }
 
     private fun findGemNodes(bitmap: Bitmap) {
@@ -699,6 +866,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun status(message: String) {
+        Log.d("DoomsdayCapture", "Status: $message")
         try {
             CaptureStatusOverlayService.show(this, message)
         } catch (_: Exception) {
