@@ -37,6 +37,11 @@
             android:label="March Optimizer"
             android:theme="@style/Theme.AppCompat.Light.DarkActionBar" />
 
+        <activity android:name=".commander.CommanderActivity"
+            android:exported="false"
+            android:label="Doomsday Commander"
+            android:theme="@style/Theme.DoomsdayAssistant" />
+
         <activity android:name=".HeroAnalysisActivity"
             android:exported="false"
             android:label="Hero Analysis"

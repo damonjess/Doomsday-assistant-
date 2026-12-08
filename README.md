@@ -14,17 +14,22 @@ Everything happens on the phone: no account, no server, no analytics.
 - **Auto-Play (optional)** — **▶ Auto-Play** reads the current screen, finds the next sensible button (Skip, Next, Attack, Collect, OK…) and taps it, repeating until you stop it or 30 minutes pass. It never taps a purchase or revive prompt: it stops and tells you what it saw.
 - **Collect Everything (optional)** — **🎁 Collect Everything** taps every visible Collect/Claim/Receive button, rescans, and repeats for up to five passes.
 - **Gem node finder** — **💎 Find Gem Nodes** scans the world map for gem-like crystal sprites and rings the candidates on screen for 15 seconds. **✖ Clear Map Markers** removes them early.
+- **Doomsday Commander (native planner)** — a Compose dashboard, ranked recommendation engine, upgrade planner, hero advisor, resources, events and local-only settings, all stored on the device. No game control or automation.
 
-## Companion web app
+## Doomsday Commander (native planner)
 
-`doomsday-commander/` is a separate, read-only planning web app — dashboard, ranked recommendations, upgrade planner, hero advisor, resources, events and a local-only data store. It is not part of this APK. Run it with:
+The app includes a native, read-only planning screen: **🛡️ Doomsday Commander** on the main screen. It is built with Jetpack Compose and stores everything in app-private preferences — no account, no network, no game control.
 
-```bash
-cd doomsday-commander
-python3 -m http.server 3000
-```
+- **Dashboard** — next best action with a transparent seven-factor score, pinned-plan next step, resource shortfalls against that step, shield/daily-reset/event/queue countdowns.
+- **Recommendations** — ranked actions with cost, time, prerequisites, confidence, "save instead" advice and an expandable factor breakdown. Every cost can be replaced with your own value or marked unknown.
+- **Planner** — pin Headquarters, PvE, PvP, an Infantry/Rider/Hunter army, or the next event; get an ordered step list with **Mark done**, costs and assumptions.
+- **Heroes** — your 1–10 PvE/PvP/utility ratings, levels, skills, stars and fragments; investment advice with an explicit warning naming the hero that receives less, and a three-hero comparison table.
+- **Resources** — food, wood, steel, gasoline, gems, stamina, speedups, shield, buildings, research, troops and queues; add, edit and delete each.
+- **Events** — manual events with your own dates, scoring tags and notes; spend/save advice only from what you entered.
+- **Settings** — profile and goal, editable scoring weights, screenshot import, JSON export/import, reset demo, clear all.
+- **Screenshot import** — on-device ML Kit text recognition reads resource labels/numbers from a screenshot, then shows every parsed value for confirmation before applying. Nothing is uploaded.
 
-See [doomsday-commander/README.md](doomsday-commander/README.md) for its features, scoring model and limitations.
+Scoring and demo costs live in `app/src/main/java/com/damonjess/doomsdayassistant/commander/CommanderRules.kt` and `CommanderModels.kt`. The `doomsday-commander/` folder is an earlier web prototype; the Android screen is the supported version.
 
 ## Install
 

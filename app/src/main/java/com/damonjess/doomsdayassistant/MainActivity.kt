@@ -11,6 +11,7 @@ import android.util.Log
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import com.damonjess.doomsdayassistant.commander.CommanderActivity
 
 class MainActivity : AppCompatActivity() {
 
@@ -23,6 +24,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var resumeDraftButton: Button
     private lateinit var arenaButton: Button
     private lateinit var marchOptimizerButton: Button
+    private lateinit var commanderButton: Button
 
     private lateinit var storage: HeroCaptureStorage
     private lateinit var drafts: ProfileReviewDraftStore
@@ -37,6 +39,7 @@ class MainActivity : AppCompatActivity() {
         resumeDraftButton = findViewById(R.id.resume_draft_button)
         arenaButton = findViewById(R.id.arena_button)
         marchOptimizerButton = findViewById(R.id.march_optimizer_button)
+        commanderButton = findViewById(R.id.commander_button)
 
         storage = HeroCaptureStorage(this)
         drafts = ProfileReviewDraftStore(this)
@@ -71,6 +74,10 @@ class MainActivity : AppCompatActivity() {
 
         marchOptimizerButton.setOnClickListener {
             startActivity(Intent(this, MarchOptimizerActivity::class.java))
+        }
+
+        commanderButton.setOnClickListener {
+            startActivity(Intent(this, CommanderActivity::class.java))
         }
     }
 
