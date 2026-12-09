@@ -11,9 +11,14 @@ enum class ScreenType {
     HERO_PROFILE, TALENT_TREE, SKILLS_DETAIL, ARMAMENTS, BEAST_INFO, ARENA_FORMATION, UNKNOWN
 }
 
-class ScreenTypeDetector {
+class ScreenTypeDetector : java.io.Closeable {
 
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+
+    /** One detector is used for one capture; release its native model when done. */
+    override fun close() {
+        runCatching { recognizer.close() }
+    }
 
     fun detectScreen(bitmap: Bitmap): ScreenDetectionResult {
         val inputImage = InputImage.fromBitmap(bitmap, 0)
@@ -79,6 +84,24 @@ class ScreenTypeDetector {
         /** Pure classifier kept accessible to regression tests for profile-first capture routing. */
         internal fun classifyLandmarks(text: String): ScreenType {
             val lower = text.lowercase()
+            // Distinctive page landmarks decide before the generic word score. A hero Profile
+            // shows "Hero Talent", "Chronicles" and "Skin" tabs, and those must not be outvoted
+            // by an unrelated "level up" or "talent points" label on the same screen.
+            when {
+                lower.containsAny(
+                    "hero armaments", "armament attribute", "quick equip", "unequip all"
+                ) -> return ScreenType.ARMAMENTS
+                lower.containsAny("hero skill info", "upgrade preview") -> return ScreenType.SKILLS_DETAIL
+                lower.containsAny("hero talent", "chronicles", "skin") -> return ScreenType.HERO_PROFILE
+                lower.containsAny(
+                    "beast info", "biochemical beast", "leader skill", "support skill",
+                    "chip array", "beast development"
+                ) || lower.containsWord("gene") -> return ScreenType.BEAST_INFO
+                lower.containsAny("talent points", "talent point", "talent reset", "reset talents") ->
+                    return ScreenType.TALENT_TREE
+                lower.containsAny("formation complete", "arena of doom", "arena formation") ->
+                    return ScreenType.ARENA_FORMATION
+            }
             val scores = mapOf(
                 ScreenType.HERO_PROFILE to score(lower, listOf(
                     10 to listOf("hero talent", "chronicles", "skin"),
@@ -121,6 +144,12 @@ class ScreenTypeDetector {
             val best = scores.maxByOrNull { it.value } ?: return ScreenType.UNKNOWN
             return if (best.value >= 10) best.key else ScreenType.UNKNOWN
         }
+
+        private fun String.containsAny(vararg needles: String): Boolean = needles.any { contains(it) }
+
+        /** Whole-word test for short landmarks: "general" contains "gene" but is not a beast word. */
+        private fun String.containsWord(word: String): Boolean =
+            Regex("""\b${Regex.escape(word)}\b""").containsMatchIn(this)
 
         private fun score(text: String, groups: List<Pair<Int, List<String>>>): Int {
             return groups.sumOf { (weight, terms) ->

@@ -5,6 +5,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class ArmamentsScreenAnalyzer {
 
@@ -181,7 +182,7 @@ class ArmamentsScreenAnalyzer {
         recognizer.process(input)
             .addOnSuccessListener { result = it.text; latch.countDown() }
             .addOnFailureListener { latch.countDown() }
-        latch.await()
+        latch.await(4, TimeUnit.SECONDS)
         return result
     }
 }

@@ -1,6 +1,7 @@
 package com.damonjess.doomsdayassistant
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
@@ -24,6 +25,8 @@ class ProfileReviewActivity : AppCompatActivity() {
     private lateinit var storage: HeroCaptureStorage
     private var currentDraft: ProfileReviewDraftStore.Draft? = null
     private var showingEntry = false
+    /** The evidence JPEG is decoded once; showEvidence reuses it instead of decoding again. */
+    private var evidenceBitmap: Bitmap? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,13 +37,43 @@ class ProfileReviewActivity : AppCompatActivity() {
         } else {
             draftFromIntent(intent)
         }
-        if (currentDraft == null || ProfileEvidenceStore.load(currentDraft!!.evidencePath) == null) {
+        val evidence = currentDraft?.let { ProfileEvidenceStore.load(it.evidencePath) }
+        if (currentDraft == null || evidence == null) {
             drafts.clear()
             Toast.makeText(this, "This review image is no longer available. Capture the Profile again.", Toast.LENGTH_LONG).show()
             finish()
             return
         }
+        evidenceBitmap = evidence
         drafts.save(currentDraft!!)
+        showEvidence()
+    }
+
+    /**
+     * A second hero capture can reuse this activity because the capture service starts it with
+     * FLAG_ACTIVITY_SINGLE_TOP. Without this, the previous hero's evidence stayed on screen.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val next = if (intent.getBooleanExtra(EXTRA_RESUME_DRAFT, false)) {
+            drafts.load()
+        } else {
+            draftFromIntent(intent)
+        }
+        val evidence = next?.let { ProfileEvidenceStore.load(it.evidencePath) }
+        if (next == null || evidence == null) {
+            Toast.makeText(
+                this,
+                "This review image is no longer available. Capture the Profile again.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        evidenceBitmap?.let { previous -> if (previous !== evidence) previous.recycle() }
+        evidenceBitmap = evidence
+        currentDraft = next
+        drafts.save(next)
         showEvidence()
     }
 
@@ -62,8 +95,7 @@ class ProfileReviewActivity : AppCompatActivity() {
     private fun showEvidence() {
         showingEntry = false
         setContentView(R.layout.profile_evidence_overlay)
-        val draft = requireNotNull(currentDraft)
-        findViewById<ImageView>(R.id.evidence_fullscreen_image).setImageBitmap(ProfileEvidenceStore.load(draft.evidencePath))
+        findViewById<ImageView>(R.id.evidence_fullscreen_image).setImageBitmap(evidenceBitmap)
         findViewById<Button>(R.id.evidence_cancel_btn).apply {
             text = "Close"
             setOnClickListener { finish() }
@@ -142,6 +174,8 @@ class ProfileReviewActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             drafts.clear()
+            // The Profile is saved: do not let onPause write its draft back.
+            showingEntry = false
             Toast.makeText(this, "Reviewed ${hero.name} saved. Talent and Skills will attach to this hero.", Toast.LENGTH_LONG).show()
             finish()
         }
@@ -150,8 +184,9 @@ class ProfileReviewActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         // Form fields are saved whenever the user backgrounds the app. The screen does not reopen
-        // itself; it can only be resumed intentionally from the home screen.
-        if (showingEntry) saveVisibleDraft()
+        // itself; it can only be resumed intentionally from the home screen. A finished review
+        // must not recreate the draft that was just saved.
+        if (showingEntry && !isFinishing) saveVisibleDraft()
     }
 
     override fun onBackPressed() {
@@ -177,6 +212,12 @@ class ProfileReviewActivity : AppCompatActivity() {
             squadType = fields[8], tags = fields[9], skills = fields[10]
         )
         drafts.save(currentDraft!!)
+    }
+
+    override fun onDestroy() {
+        evidenceBitmap?.recycle()
+        evidenceBitmap = null
+        super.onDestroy()
     }
 
     private fun parseTags(value: String): List<String> = value.split(',', '\n').map(String::trim).filter(String::isNotBlank)

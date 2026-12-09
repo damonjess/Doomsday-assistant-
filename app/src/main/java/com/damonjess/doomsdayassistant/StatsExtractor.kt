@@ -14,9 +14,20 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-class StatsExtractor(private val bitmap: Bitmap) {
+class StatsExtractor(private val bitmap: Bitmap) : java.io.Closeable {
+
+    /** One extractor is used for one capture; release its native model when done. */
+    override fun close() {
+        runCatching { recognizer.close() }
+    }
 
     companion object {
+        /** Whole-capture OCR budget; a hero capture must open its review instead of hanging. */
+        private const val TIME_BUDGET_MS = 12_000L
+
+        /** Per-pass OCR timeout inside a region. */
+        private const val OCR_TIMEOUT_MS = 3_000L
+
         /** Pure parser for one pre-cropped Profile stat cell; safe for unit tests without ML Kit. */
         internal fun valueFromCrop(text: String, minimum: Int, maximum: Int): Int? =
             Regex("""\d[\d, .]*""").findAll(text)
@@ -60,11 +71,19 @@ class StatsExtractor(private val bitmap: Bitmap) {
     }
 
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    private val deadlineNanos = System.nanoTime() + TIME_BUDGET_MS * 1_000_000L
 
     fun extract(): GameStats {
         val extractor = ScreenRegionExtractor(bitmap)
         val regions = extractor.getHeroProfileRegions()
-        fun regionText(name: String) = ocr(extractor.crop(regions.first { it.name == name }))
+        fun regionText(name: String): String {
+            val crop = extractor.crop(regions.first { it.name == name })
+            return try {
+                ocr(crop)
+            } finally {
+                crop.recycle()
+            }
+        }
 
         val structuredText = readVisionText(bitmap)
         val fullText = structuredText?.text ?: ocr(bitmap)
@@ -84,6 +103,8 @@ class StatsExtractor(private val bitmap: Bitmap) {
         
         val starsBitmap = extractor.crop(regions.first { it.name == "stars" })
         val starsText = ocr(starsBitmap)
+        val goldStars = estimateGoldStars(starsBitmap)
+        starsBitmap.recycle()
 
         val layoutName = layoutValues?.name?.takeIf { it.isNotBlank() }
         val visibleName = GenericHeroResolver.visibleNameFromPanel(layoutName ?: nameText)
@@ -111,7 +132,7 @@ class StatsExtractor(private val bitmap: Bitmap) {
                 ?: CaptureParsing.parseLabeledNumber(fullText, "power", "might").toLong().takeIf { it > 0 }
                 ?: 0L,
             stars = CaptureParsing.parseStars("$starsText\n$nameText")
-                .takeIf { it > 0 } ?: estimateGoldStars(starsBitmap),
+                .takeIf { it > 0 } ?: goldStars,
             skillLevels = skills,
             dmg = layoutValues?.dmg ?: valueFromCrop(dmgValueText, 100, 10_000_000)
                 ?: labelledValue(statsText, listOf("dmg", "damage", "atk", "attack"), 100, 10_000_000).takeIf { it > 0 }
@@ -166,39 +187,56 @@ class StatsExtractor(private val bitmap: Bitmap) {
 
     private fun ocr(imageBitmap: Bitmap): String {
         val original = readText(imageBitmap)
-        // Game UI labels and values are small against a busy background. Enlarging only modest-sized
-        // crops and running a high-contrast pass makes ML Kit considerably more likely to retain digits.
-        if (imageBitmap.width > 1400) return original
+        // A plain read that already contains digits is enough. The enlarged, high-contrast passes
+        // are only a fallback: running them for every region made a hero capture take tens of
+        // seconds and look like a dead button.
+        if (original.any(Char::isDigit) || imageBitmap.width > 1400) return original
+        if (budgetLeftMs() <= 0L) return original
 
-        val scale = 2
-        val enlarged = Bitmap.createScaledBitmap(
-            imageBitmap,
-            imageBitmap.width * scale,
-            imageBitmap.height * scale,
-            true
-        )
-        val contrasted = Bitmap.createBitmap(enlarged.width, enlarged.height, Bitmap.Config.ARGB_8888)
-        val matrix = ColorMatrix().apply { setSaturation(0f) }
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(matrix)
+        var enlarged: Bitmap? = null
+        var contrasted: Bitmap? = null
+        return try {
+            val scale = 2
+            val big = Bitmap.createScaledBitmap(
+                imageBitmap,
+                imageBitmap.width * scale,
+                imageBitmap.height * scale,
+                true
+            )
+            enlarged = big
+            val mono = Bitmap.createBitmap(big.width, big.height, Bitmap.Config.ARGB_8888)
+            contrasted = mono
+            val matrix = ColorMatrix().apply { setSaturation(0f) }
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(matrix)
+            }
+            Canvas(mono).drawBitmap(big, 0f, 0f, paint)
+            listOf(original, readText(big), readText(mono))
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+        } finally {
+            contrasted?.recycle()
+            enlarged?.recycle()
         }
-        Canvas(contrasted).drawBitmap(enlarged, 0f, 0f, paint)
-        return listOf(original, readText(enlarged), readText(contrasted))
-            .filter { it.isNotBlank() }
-            .joinToString("\n")
     }
 
+    private fun budgetLeftMs(): Long = (deadlineNanos - System.nanoTime()) / 1_000_000L
+
     private fun readVisionText(imageBitmap: Bitmap): Text? {
+        val timeout = minOf(OCR_TIMEOUT_MS, budgetLeftMs())
+        if (timeout <= 0L) return null
         var result: Text? = null
         val latch = CountDownLatch(1)
         recognizer.process(InputImage.fromBitmap(imageBitmap, 0))
             .addOnSuccessListener { result = it; latch.countDown() }
             .addOnFailureListener { error -> Log.e("DoomsdayCapture", "Structured OCR failed", error); latch.countDown() }
-        latch.await(5, TimeUnit.SECONDS)
+        latch.await(timeout, TimeUnit.MILLISECONDS)
         return result
     }
 
     private fun readText(imageBitmap: Bitmap): String {
+        val timeout = minOf(OCR_TIMEOUT_MS, budgetLeftMs())
+        if (timeout <= 0L) return ""
         var result = ""
         val latch = CountDownLatch(1)
         recognizer.process(InputImage.fromBitmap(imageBitmap, 0))
@@ -211,7 +249,7 @@ class StatsExtractor(private val bitmap: Bitmap) {
                 Log.e("DoomsdayCapture", "OCR failed", it)
                 latch.countDown()
             }
-        latch.await(5, TimeUnit.SECONDS)
+        latch.await(timeout, TimeUnit.MILLISECONDS)
         return result
     }
 }

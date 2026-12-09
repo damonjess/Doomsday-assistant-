@@ -76,7 +76,12 @@ class ScreenRegionExtractor(private val bitmap: Bitmap) {
     }
 
     fun crop(region: Region): Bitmap {
-        return Bitmap.createBitmap(bitmap, region.rect.left, region.rect.top,
-            region.rect.width(), region.rect.height())
+        // Clamp to the real bitmap: a small or oddly sized capture used to make createBitmap
+        // throw with a zero-width rect and abort the whole hero capture.
+        val left = region.rect.left.coerceIn(0, bitmap.width - 1)
+        val top = region.rect.top.coerceIn(0, bitmap.height - 1)
+        val right = region.rect.right.coerceIn(left + 1, bitmap.width)
+        val bottom = region.rect.bottom.coerceIn(top + 1, bitmap.height)
+        return Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
     }
 }

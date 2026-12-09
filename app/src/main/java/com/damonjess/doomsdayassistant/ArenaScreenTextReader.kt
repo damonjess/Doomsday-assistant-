@@ -10,7 +10,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** Reads the current screen as text lines with their on-screen boxes (not cropped). */
-class ArenaScreenTextReader {
+class ArenaScreenTextReader : java.io.Closeable {
+
+    /** One reader is used for one screen; release its native model when done. */
+    override fun close() {
+        runCatching { recognizer.close() }
+    }
 
     data class ReadResult(
         val tokens: List<ArenaAutoSelectPlanner.OcrToken>,

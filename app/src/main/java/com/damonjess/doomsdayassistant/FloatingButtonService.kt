@@ -7,12 +7,14 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -36,8 +38,17 @@ class FloatingButtonService : Service() {
     private var floatingView: View? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var isCaptureInFlight = false
-    private var lastTapTime = 0L
     private var rejectedDuplicateSession = false
+    private var pendingSingleTap: Runnable? = null
+    private var prefs: SharedPreferences? = null
+
+    /** Clears a capture flag that a crashed or killed capture worker never cleared. */
+    private val captureWatchdog = Runnable {
+        if (isCaptureInFlight) {
+            isCaptureInFlight = false
+            Log.w("DoomsdayCapture", "Capture watchdog released a stuck in-flight flag")
+        }
+    }
 
     companion object {
         const val MODE_ANALYZE = "analyze"
@@ -56,19 +67,24 @@ class FloatingButtonService : Service() {
         /** Called by the capture service; it never starts or attaches an overlay. */
         fun notifyCaptureFinished() {
             activeInstance?.mainHandler?.post {
-                activeInstance?.isCaptureInFlight = false
-                Toast.makeText(activeInstance, "Capture complete — button ready", Toast.LENGTH_SHORT).show()
+                activeInstance?.finishCapture()
             }
         }
 
         private const val NOTIF_ID = 42
         private const val CHANNEL_ID = "doomsday_overlay"
         private const val LONG_PRESS_MS = 600L
+        private const val DOUBLE_TAP_MS = 320L
+        private const val CAPTURE_WATCHDOG_MS = 25_000L
+        private const val PREFS_NAME = "DoomsdayFloatingButton"
+        private const val KEY_X = "floating_x"
+        private const val KEY_Y = "floating_y"
     }
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         synchronized(SESSION_LOCK) {
             if (activeInstance != null && activeInstance !== this) {
                 rejectedDuplicateSession = true
@@ -94,7 +110,7 @@ class FloatingButtonService : Service() {
                 // A capture completion must never restart or re-attach the overlay. The original
                 // button stays alive for the full session, so only clear its in-progress state.
                 if (intent.getBooleanExtra(EXTRA_CAPTURE_FINISHED, false)) {
-                    isCaptureInFlight = false
+                    finishCapture()
                 }
             }
             else -> attachButtonIfNeeded()
@@ -105,7 +121,16 @@ class FloatingButtonService : Service() {
     }
 
     private fun attachButtonIfNeeded() {
-        if (!Settings.canDrawOverlays(this)) return
+        if (!Settings.canDrawOverlays(this)) {
+            Log.w("DoomsdayCapture", "Floating button not attached: overlay permission is missing")
+            Toast.makeText(
+                this,
+                "Allow display over other apps, then start the assistant again",
+                Toast.LENGTH_LONG
+            ).show()
+            stopSelf()
+            return
+        }
 
         // Window attachment is asynchronous.  Checking isAttachedToWindow here created a race:
         // a second service start could clear this reference before the first window reported itself
@@ -115,6 +140,9 @@ class FloatingButtonService : Service() {
 
         try {
             val view = LayoutInflater.from(this).inflate(R.layout.floating_button, null)
+            val metrics = resources.displayMetrics
+            val savedX = prefs?.getInt(KEY_X, 100) ?: 100
+            val savedY = prefs?.getInt(KEY_Y, 200) ?: 200
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -127,8 +155,8 @@ class FloatingButtonService : Service() {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = 100
-                y = 200
+                x = savedX.coerceIn(0, maxOf(0, metrics.widthPixels - 32))
+                y = savedY.coerceIn(0, maxOf(0, metrics.heightPixels - 32))
             }
             installTouchHandler(view.findViewById(R.id.floating_button))
             windowManager.addView(view, params)
@@ -151,6 +179,7 @@ class FloatingButtonService : Service() {
         var touchY = 0f
         var dragging = false
         var longPressed = false
+        var secondTap = false
         var longPress: Runnable? = null
 
         button.setOnTouchListener { anchor, event ->
@@ -162,9 +191,22 @@ class FloatingButtonService : Service() {
                     touchY = event.rawY
                     dragging = false
                     longPressed = false
+                    secondTap = false
+                    // A pending single-tap capture must not fire while the second tap starts.
+                    pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+                    if (pendingSingleTap != null) {
+                        pendingSingleTap = null
+                        secondTap = true
+                    }
                     longPress = Runnable {
                         longPressed = true
-                        requestCapture(MODE_SAVE_ARENA)
+                        // README behaviour: a long press ends Auto-Play; otherwise it opens the menu.
+                        if (ScreenCaptureService.isAutoPlaying()) {
+                            stopAutoPlay()
+                            Toast.makeText(this, "Auto-Play stopped", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showMenu(anchor)
+                        }
                     }
                     mainHandler.postDelayed(longPress!!, LONG_PRESS_MS)
                 }
@@ -189,13 +231,27 @@ class FloatingButtonService : Service() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     longPress?.let { mainHandler.removeCallbacks(it) }
                     if (event.actionMasked == MotionEvent.ACTION_UP && !dragging && !longPressed) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastTapTime < 300L) {
+                        if (secondTap) {
+                            // Double tap: open the menu. No capture starts, so every menu action
+                            // is immediately available.
                             showMenu(anchor)
                         } else {
-                            requestCapture(MODE_ANALYZE)
+                            // Delay a single tap so a second tap can open the menu instead. A tap
+                            // that starts a capture on the first press made the menu unusable.
+                            val capture = Runnable {
+                                pendingSingleTap = null
+                                requestCapture(MODE_ANALYZE)
+                            }
+                            pendingSingleTap = capture
+                            mainHandler.postDelayed(capture, DOUBLE_TAP_MS)
                         }
-                        lastTapTime = now
+                    } else if (dragging) {
+                        layoutParams?.let { params ->
+                            prefs?.edit()
+                                ?.putInt(KEY_X, params.x)
+                                ?.putInt(KEY_Y, params.y)
+                                ?.apply()
+                        }
                     }
                     dragging = false
                 }
@@ -204,17 +260,20 @@ class FloatingButtonService : Service() {
         }
     }
 
+    private fun hasCaptureSession(): Boolean =
+        ScreenCaptureState.resultCode != 0 && ScreenCaptureState.data != null
+
     private fun requestCapture(mode: String) {
         if (isCaptureInFlight) {
             Toast.makeText(this, "Already reading the current screen…", Toast.LENGTH_SHORT).show()
             return
         }
-        if (ScreenCaptureState.resultCode != -1 || ScreenCaptureState.data == null) {
-            Toast.makeText(this, "Tap Start Assistant to renew screen capture", Toast.LENGTH_LONG).show()
+        if (!hasCaptureSession()) {
+            openCaptureSetup("Screen capture expired — tap Start Assistant to renew it")
             return
         }
 
-        isCaptureInFlight = true
+        beginCaptureWait()
         val message = when (mode) {
             ScreenCaptureService.MODE_SCAN_INVENTORY -> "Starting speedup scan…"
             ScreenCaptureService.MODE_AUTO_SELECT -> "Finding your best pair on this screen…"
@@ -232,13 +291,34 @@ class FloatingButtonService : Service() {
                 startService(intent)
             }
         } catch (error: Exception) {
-            isCaptureInFlight = false
+            finishCapture()
             Log.e("DoomsdayCapture", "Capture start failed", error)
             Toast.makeText(this, "Capture failed to start — button remains active", Toast.LENGTH_LONG).show()
         }
     }
 
+    private fun beginCaptureWait() {
+        isCaptureInFlight = true
+        mainHandler.removeCallbacks(captureWatchdog)
+        mainHandler.postDelayed(captureWatchdog, CAPTURE_WATCHDOG_MS)
+    }
+
+    private fun finishCapture() {
+        isCaptureInFlight = false
+        mainHandler.removeCallbacks(captureWatchdog)
+    }
+
     private fun showMenu(anchor: View) {
+        try {
+            showMenuUnsafe(anchor)
+        } catch (error: Exception) {
+            // PopupMenu.show() can throw BadTokenException on some OEM overlays.
+            Log.e("DoomsdayCapture", "Floating menu could not open", error)
+            Toast.makeText(this, "Menu unavailable — reopen the app", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showMenuUnsafe(anchor: View) {
         PopupMenu(this, anchor).apply {
             menu.add("Open Arena of Doom").setOnMenuItemClickListener {
                 startActivity(Intent(this@FloatingButtonService, ArenaOfDoomActivity::class.java).apply {
@@ -285,6 +365,10 @@ class FloatingButtonService : Service() {
                 })
                 true
             }
+            menu.add("🔄 Renew screen capture").setOnMenuItemClickListener {
+                openCaptureSetup("Tap Start Assistant to renew screen capture")
+                true
+            }
             menu.add("Close Assistant").setOnMenuItemClickListener {
                 stopCaptureService()
                 stopSelf()
@@ -294,10 +378,29 @@ class FloatingButtonService : Service() {
         }
     }
 
+    /**
+     * A MediaProjection consent token can only be requested from an Activity. Opening the app with
+     * a renewal flag is the only way out when the system has stopped the capture session, so the
+     * button never becomes a dead end.
+     */
+    private fun openCaptureSetup(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        try {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(MainActivity.EXTRA_RENEW_CAPTURE, true)
+            })
+        } catch (error: Exception) {
+            Log.e("DoomsdayCapture", "Could not open the app to renew screen capture", error)
+        }
+    }
+
     /** Starts a long-running automation loop without blocking the button on a single capture. */
     private fun startAutomation(mode: String, message: String) {
-        if (ScreenCaptureState.resultCode != -1 || ScreenCaptureState.data == null) {
-            Toast.makeText(this, "Tap Start Assistant to renew screen capture", Toast.LENGTH_LONG).show()
+        if (!hasCaptureSession()) {
+            openCaptureSetup("Screen capture expired — tap Start Assistant to renew it")
             return
         }
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
@@ -319,8 +422,8 @@ class FloatingButtonService : Service() {
 
     /** Captures one frame for the Diagnostics screen; never taps. */
     private fun startTestOcr() {
-        if (ScreenCaptureState.resultCode != -1 || ScreenCaptureState.data == null) {
-            Toast.makeText(this, "Tap Start Assistant to set up screen capture first", Toast.LENGTH_LONG).show()
+        if (!hasCaptureSession()) {
+            openCaptureSetup("Tap Start Assistant to set up screen capture first")
             return
         }
         try {
@@ -360,6 +463,8 @@ class FloatingButtonService : Service() {
     }
 
     private fun removeButtonSafely() {
+        pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+        pendingSingleTap = null
         val view = floatingView ?: return
         try {
             // Removal must be attempted even when attachment has not yet been reported.  Otherwise
@@ -407,6 +512,8 @@ class FloatingButtonService : Service() {
             if (activeInstance === this) activeInstance = null
         }
         mainHandler.removeCallbacksAndMessages(null)
+        pendingSingleTap = null
+        isCaptureInFlight = false
         removeButtonSafely()
         super.onDestroy()
     }

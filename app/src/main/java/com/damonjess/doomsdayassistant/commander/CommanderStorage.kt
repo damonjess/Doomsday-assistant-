@@ -41,6 +41,10 @@ class CommanderStorage(context: Context) {
     fun exportJson(state: CommanderState): String = toJson(state).toString(2)
 
     fun importJson(raw: String): CommanderState? {
+        // Require the real backup shape before replacing everything. A file such as
+        // {"version":1} used to import as an empty planner and wipe the user's data.
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        if (!root.has("profile") || !root.has("buildings") || !root.has("research")) return null
         val imported = fromJson(raw) ?: return null
         save(imported)
         return imported
@@ -223,38 +227,40 @@ class CommanderStorage(context: Context) {
                 CommanderBuilding(
                     id = building.optString("id", commanderId("b")),
                     name = building.optString("name", "Headquarters"),
-                    level = building.optInt("level", 1)
+                    level = building.optInt("level", 1).coerceIn(1, 100)
                 )
             },
             research = obj.optJSONArray("research").mapObjects { research ->
                 CommanderResearch(
                     id = research.optString("id", commanderId("r")),
                     name = research.optString("name", "Economy"),
-                    level = research.optInt("level", 1)
+                    level = research.optInt("level", 1).coerceIn(1, 100)
                 )
             },
             heroes = obj.optJSONArray("heroes").mapObjects { hero ->
                 CommanderHero(
                     id = hero.optString("id", commanderId("h")),
                     name = hero.optString("name", "Hero"),
-                    level = hero.optInt("level", 50),
+                    level = hero.optInt("level", 50).coerceIn(1, 100),
                     rarity = hero.optString("rarity", "Rare"),
                     troopType = hero.optString("troopType", "Infantry"),
                     role = hero.optString("role", "Damage"),
-                    skills = hero.optJSONArray("skills").mapInts().ifEmpty { listOf(1, 1, 1, 1, 1) },
-                    fragments = hero.optInt("fragments", 0),
-                    stars = hero.optInt("stars", 3),
-                    pve = hero.optInt("pve", 5),
-                    pvp = hero.optInt("pvp", 5),
-                    utility = hero.optInt("utility", 5)
+                    skills = hero.optJSONArray("skills").mapInts()
+                        .ifEmpty { listOf(1, 1, 1, 1, 1) }
+                        .map { it.coerceIn(1, 10) },
+                    fragments = hero.optInt("fragments", 0).coerceAtLeast(0),
+                    stars = hero.optInt("stars", 3).coerceIn(0, 10),
+                    pve = hero.optInt("pve", 5).coerceIn(0, 10),
+                    pvp = hero.optInt("pvp", 5).coerceIn(0, 10),
+                    utility = hero.optInt("utility", 5).coerceIn(0, 10)
                 )
             },
             troops = obj.optJSONArray("troops").mapObjects { troop ->
                 CommanderTroop(
                     id = troop.optString("id", commanderId("t")),
                     type = troop.optString("type", "Infantry"),
-                    tier = troop.optInt("tier", 10),
-                    count = troop.optInt("count", 0)
+                    tier = troop.optInt("tier", 10).coerceIn(1, 10),
+                    count = troop.optInt("count", 0).coerceAtLeast(0)
                 )
             },
             resources = resources,
@@ -262,8 +268,8 @@ class CommanderStorage(context: Context) {
                 CommanderQueue(
                     id = queue.optString("id", commanderId("q")),
                     type = queue.optString("type", "Construction"),
-                    used = queue.optInt("used", 0),
-                    capacity = queue.optInt("capacity", 1),
+                    used = queue.optInt("used", 0).coerceAtLeast(0),
+                    capacity = queue.optInt("capacity", 1).coerceAtLeast(1),
                     busyUntil = queue.optLong("busyUntil", 0L),
                     note = queue.optString("note", "")
                 )

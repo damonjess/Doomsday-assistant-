@@ -61,8 +61,20 @@ class ArenaOfDoomActivity : AppCompatActivity() {
         rosterRecycler.adapter = adapter
 
         clearButton.setOnClickListener {
-            storage.clearRoster()
-            refreshRoster()
+            val count = storage.getRosterSize()
+            if (count == 0) {
+                refreshRoster()
+                return@setOnClickListener
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Clear the roster?")
+                .setMessage("This removes all $count saved heroes from this phone. Beast records are kept.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Clear") { _, _ ->
+                    storage.clearRoster()
+                    refreshRoster()
+                }
+                .show()
         }
         optimizeButton.setOnClickListener { runOptimization() }
         beastsButton.setOnClickListener {
@@ -92,10 +104,16 @@ class ArenaOfDoomActivity : AppCompatActivity() {
     }
 
     private fun updateAutoSelectButton() {
-        val ready = ArenaAutoSelectService.isEnabled(this)
-        autoSelectButton.text = if (ready) "🎯 Auto-Select: ON — tap for steps" else "🎯 Auto-Select: set up"
+        val enabled = ArenaAutoSelectService.isEnabled(this)
+        // Enabled in Settings is not enough: the service must be bound before it can tap.
+        val running = enabled && ArenaAutoSelectService.isRunning()
+        autoSelectButton.text = when {
+            running -> "🎯 Auto-Select: ON — tap for steps"
+            enabled -> "🎯 Auto-Select: not connected — tap for steps"
+            else -> "🎯 Auto-Select: set up"
+        }
         autoSelectButton.backgroundTintList = ColorStateList.valueOf(
-            Color.parseColor(if (ready) "#1d3b6b" else "#4a2d0f")
+            Color.parseColor(if (running) "#1d3b6b" else "#4a2d0f")
         )
     }
 

@@ -182,7 +182,9 @@ object CommanderRules {
                     medals = (20 + heroValue.level).toLong(),
                     minutes = 0
                 )
-                cost = customCost(state, "hero-skill:${heroValue.name}:${heroValue.level}", fallback)
+                // Key by hero only: including the level lost the user's saved cost each time
+                // that hero levelled up.
+                cost = customCost(state, "hero-skill:${heroValue.name}", fallback)
                 if (heroValue.fragments < 20) prerequisites += "20 skill medals or fragments (not tracked exactly)"
                 benefit = "Improves ${heroValue.name}'s ${heroValue.role} performance."
                 detail = "${heroValue.name} skill $skill → ${skill + 1}"
@@ -557,7 +559,9 @@ object CommanderRules {
             CommanderPinnedGoal.HQ.id -> {
                 CORE_BUILDINGS.forEach { name ->
                     val current = levelOf(state, name)
-                    for (target in current + 1..hq) {
+                    // Only the next two levels per building: listing every level up to HQ
+                    // produced dozens of locked cards that could never become NEXT.
+                    for (target in current + 1..min(hq, current + 2)) {
                         add(
                             candidate("building", name, target, listOf("build"), category = "Buildings"),
                             "Core prerequisite for the Headquarters push."
@@ -644,13 +648,16 @@ object CommanderRules {
                     "Training speed and capacity."
                 )
                 val maxTier = state.troops.filter { it.type == type }.maxOfOrNull { it.tier } ?: 1
-                add(
-                    candidate(
-                        "troop", "Tier ${maxTier + 1} $type", maxTier + 1,
-                        listOf("train"), subtype = "train", productionBuilding = building, category = "Troops"
-                    ),
-                    "The payoff step for this goal."
-                )
+                // Tier 10 is the highest tier in the game; never propose Tier 11.
+                if (maxTier < 10) {
+                    add(
+                        candidate(
+                            "troop", "Tier ${maxTier + 1} $type", maxTier + 1,
+                            listOf("train"), subtype = "train", productionBuilding = building, category = "Troops"
+                        ),
+                        "The payoff step for this goal."
+                    )
+                }
             }
             CommanderPinnedGoal.EVENT.id -> {
                 val next = nextEvent(state)
@@ -668,14 +675,19 @@ object CommanderRules {
                     )
                 }
                 if ("train" in tags) {
-                    val maxTier = state.troops.maxOfOrNull { it.tier } ?: 1
-                    add(
-                        candidate(
-                            "troop", "Tier $maxTier troops", maxTier,
-                            listOf("train"), subtype = "train", productionBuilding = "Barracks", category = "Troops"
-                        ),
-                        "Train during the scoring window, not before it."
-                    )
+                    val mainTroop = state.troops.maxByOrNull { it.tier }
+                    val maxTier = mainTroop?.tier ?: 1
+                    val type = mainTroop?.type ?: "Infantry"
+                    if (maxTier < 10) {
+                        add(
+                            candidate(
+                                "troop", "Tier ${maxTier + 1} $type", maxTier + 1,
+                                listOf("train"), subtype = "train",
+                                productionBuilding = buildingForTroopType(type), category = "Troops"
+                            ),
+                            "Train during the scoring window, not before it."
+                        )
+                    }
                 }
                 steps += CommanderPlanStep(
                     id = "event:speedups:0:",
@@ -704,13 +716,31 @@ object CommanderRules {
         return when (step.kindId) {
             "building" -> levelOf(state, step.name) >= step.targetLevel
             "research" -> researchLevel(state, step.name) >= step.targetLevel
+            "troop" -> {
+                val type = troopTypeForBuilding(step.productionBuilding)
+                state.troops.any { it.type == type && it.tier >= step.targetLevel }
+            }
             "hero" -> {
-                val hero = state.heroes.firstOrNull { it.id == step.heroId } ?: return true
+                // A deleted hero must not turn its plan step into a silent DONE.
+                val hero = state.heroes.firstOrNull { it.id == step.heroId } ?: return false
                 if (step.subtype == "skill") (hero.skills.minOrNull() ?: 0) >= step.targetLevel
                 else hero.level >= step.targetLevel
             }
             else -> false
         }
+    }
+
+    /** Barracks trains Infantry, Garage trains Riders, Range trains Hunters. */
+    private fun troopTypeForBuilding(building: String): String = when (building) {
+        "Garage" -> "Rider"
+        "Range" -> "Hunter"
+        else -> "Infantry"
+    }
+
+    private fun buildingForTroopType(type: String): String = when (type) {
+        "Rider" -> "Garage"
+        "Hunter" -> "Range"
+        else -> "Barracks"
     }
 
     private fun finalizeSteps(state: CommanderState, steps: List<CommanderPlanStep>): List<CommanderPlanStep> {
@@ -758,25 +788,69 @@ object CommanderRules {
             else -> (hero.pve + hero.pvp) / 2.0
         }
         val skills = if (hero.skills.isNotEmpty()) hero.skills.average() else 0.0
-        return clamp(rating / 10.0, 0.0, 1.0) * 0.5 +
-            clamp(hero.level / 80.0, 0.0, 1.0) * 0.3 +
-            clamp(skills / 10.0, 0.0, 1.0) * 0.2 +
-            if (hero.fragments >= 20) 0.05 else 0.0
+        // Clamp the final value: the fragment bonus used to push the score above 100/100.
+        return clamp(
+            clamp(rating / 10.0, 0.0, 1.0) * 0.5 +
+                clamp(hero.level / 80.0, 0.0, 1.0) * 0.3 +
+                clamp(skills / 10.0, 0.0, 1.0) * 0.2 +
+                if (hero.fragments >= 20) 0.05 else 0.0,
+            0.0,
+            1.0
+        )
     }
 
     /* -------------------------------------------------------------- events */
 
     fun applyStepDone(state: CommanderState, step: CommanderPlanStep): CommanderState = when (step.kindId) {
-        "building" -> state.copy(
-            buildings = state.buildings.map { building ->
-                if (building.name == step.name) building.copy(level = maxOf(building.level, step.targetLevel)) else building
+        "building" -> {
+            val exists = state.buildings.any { it.name == step.name }
+            val buildings = if (exists) {
+                state.buildings.map { building ->
+                    if (building.name == step.name) building.copy(level = maxOf(building.level, step.targetLevel)) else building
+                }
+            } else {
+                // "Mark done" on a building that has no Resources row used to change nothing, so
+                // the plan never advanced. Add the row instead.
+                state.buildings + CommanderBuilding(
+                    id = "plan-building-${step.name.lowercase()}",
+                    name = step.name,
+                    level = step.targetLevel
+                )
             }
-        )
-        "research" -> state.copy(
-            research = state.research.map { research ->
-                if (research.name == step.name) research.copy(level = maxOf(research.level, step.targetLevel)) else research
+            state.copy(buildings = buildings)
+        }
+        "research" -> {
+            val exists = state.research.any { it.name == step.name }
+            val research = if (exists) {
+                state.research.map { row ->
+                    if (row.name == step.name) row.copy(level = maxOf(row.level, step.targetLevel)) else row
+                }
+            } else {
+                state.research + CommanderResearch(
+                    id = "plan-research-${step.name.lowercase()}",
+                    name = step.name,
+                    level = step.targetLevel
+                )
             }
-        )
+            state.copy(research = research)
+        }
+        "troop" -> {
+            val type = troopTypeForBuilding(step.productionBuilding)
+            val existing = state.troops.firstOrNull { it.type == type && it.tier == step.targetLevel }
+            val troops = if (existing != null) {
+                state.troops.map { troop ->
+                    if (troop.id == existing.id) troop.copy(count = maxOf(troop.count, 5_000)) else troop
+                }
+            } else {
+                state.troops + CommanderTroop(
+                    id = "plan-troop-${type.lowercase()}-${step.targetLevel}",
+                    type = type,
+                    tier = step.targetLevel,
+                    count = 5_000
+                )
+            }
+            state.copy(troops = troops)
+        }
         "hero" -> state.copy(
             heroes = state.heroes.map { hero ->
                 if (hero.id != step.heroId) return@map hero

@@ -44,6 +44,8 @@ class ScreenCaptureService : Service() {
     private val frameLock = Any()
     private var pendingFrame: Image? = null
     private val captureMutex = Any()
+    private val frameCacheLock = Any()
+    private var lastFrameBitmap: Bitmap? = null
     @Volatile private var acceptingFrames = false
     @Volatile private var freshFrameFloorNanos = 0L
     @Volatile private var lastFrameAgeMs = -1L
@@ -51,6 +53,7 @@ class ScreenCaptureService : Service() {
     private lateinit var storage: HeroCaptureStorage
     private var isInitialized = false
     @Volatile private var captureInProgress = false
+    @Volatile private var captureStartedAt = 0L
     private var inventorySession: InventoryScannerSession? = null
     private var isScanningInventory = false
     private var autoPlayRunning = false
@@ -94,6 +97,13 @@ class ScreenCaptureService : Service() {
         /** The game needs a moment after a tap before its new screen is on the display. */
         private const val TAP_SETTLE_MS = 350L
         private const val FRAME_RETRY_ATTEMPTS = 3
+
+        /**
+         * A capture worker this old is presumed dead, so a new tap may start again. It must be
+         * longer than the worst legitimate capture: 5 s detection + 12 s hero OCR + retries and
+         * image saving.
+         */
+        private const val CAPTURE_STALE_MS = 45_000L
 
         @Volatile private var autoPlayActive = false
         fun isAutoPlaying(): Boolean = autoPlayActive
@@ -145,6 +155,7 @@ class ScreenCaptureService : Service() {
                 Log.e("DoomsdayCapture", "Screen capture not ready: resultCode=$rc, data=${d != null}")
                 AutomationDiagnostics.recordStop("Screen capture not ready — start the assistant from the app first")
                 toast("⚠️ Start the assistant from the app first!")
+                FloatingButtonService.notifyCaptureFinished()
                 stopMe()
                 return START_NOT_STICKY
             }
@@ -158,6 +169,7 @@ class ScreenCaptureService : Service() {
                 ScreenCaptureState.resultCode = 0
                 ScreenCaptureState.data = null
                 toast("⚠️ Session expired — restart the assistant from the app")
+                FloatingButtonService.notifyCaptureFinished()
                 stopMe()
                 return START_NOT_STICKY
             }
@@ -194,11 +206,20 @@ class ScreenCaptureService : Service() {
                 MODE_AUTO_PLAY -> startAutoPlay()
                 MODE_COLLECT_ALL -> startCollectAll()
                 else -> {
-                    if (captureInProgress) {
+                    val elapsed = SystemClock.uptimeMillis() - captureStartedAt
+                    if (captureInProgress && elapsed < CAPTURE_STALE_MS) {
                         status("Still reading the previous page — please wait")
+                        // Release the button's wait flag: this capture is already running, and a
+                        // second tap must show the message again instead of locking the button.
+                        FloatingButtonService.notifyCaptureFinished()
                         return START_STICKY
                     }
+                    if (captureInProgress) {
+                        Log.w("DoomsdayCapture", "Previous capture was stale — starting a new one")
+                        AutomationDiagnostics.recordCaptureError("Previous capture timed out")
+                    }
                     captureInProgress = true
+                    captureStartedAt = SystemClock.uptimeMillis()
                     markScreenInteraction()
                     val worker = HandlerThread("DoomsdayCapture", Process.THREAD_PRIORITY_BACKGROUND)
                     worker.start()
@@ -224,10 +245,15 @@ class ScreenCaptureService : Service() {
                                 Log.d("DoomsdayCapture", "Bitmap captured and cropped: ${croppedBitmap.width}x${croppedBitmap.height}")
                                 status("Reading page…")
                                 
-                                val stats = StatsExtractor(croppedBitmap).extract()
-                                val detectedScreen = ScreenTypeDetector().detectScreen(croppedBitmap)
+                                // Detect the page first. StatsExtractor runs ten region OCR passes
+                                // and is only needed for a hero Profile; running it on every page
+                                // made every capture feel slow and unresponsive.
+                                val detectedScreen = ScreenTypeDetector().use { detector ->
+                                    detector.detectScreen(croppedBitmap)
+                                }
                                 when (detectedScreen.screenType) {
                                     ScreenType.HERO_PROFILE -> {
+                                        val stats = StatsExtractor(croppedBitmap).use { it.extract() }
                                         val evidencePath = ProfileEvidenceStore.save(this@ScreenCaptureService, croppedBitmap)
                                         if (evidencePath == null) {
                                             status("Could not retain the Profile image — tap capture again")
@@ -306,13 +332,19 @@ class ScreenCaptureService : Service() {
                                 Log.e("DoomsdayCapture", "Bitmap capture failed")
                                 status("Capture failed — tap the button again")
                             }
-                        } catch (e: Exception) {
-                            Log.e("DoomsdayCapture", "Capture error", e)
+                        } catch (error: Throwable) {
+                            // Throwable, not Exception: an OutOfMemoryError used to escape here and
+                            // leave captureInProgress true, which killed the floating button until
+                            // the app process was restarted.
+                            Log.e("DoomsdayCapture", "Capture error", error)
                             status("Capture error — button remains ready")
                         } finally {
                             // Clean up bitmaps to free memory
                             if (rawBitmap != null && rawBitmap !== croppedBitmap) {
                                 rawBitmap.recycle()
+                            }
+                            if (croppedBitmap != null && croppedBitmap !== rawBitmap) {
+                                croppedBitmap.recycle()
                             }
                             captureInProgress = false
                             worker.quitSafely()
@@ -338,7 +370,9 @@ class ScreenCaptureService : Service() {
                     return
                 }
 
-                val bitmap = captureScreen() // Use raw uncropped screen for inventory
+                // Never replay a cached frame here: the scanner accumulates per frame, so the
+                // same image twice would double-count the speedups.
+                val bitmap = captureScreen(allowCachedFrame = false)
                 if (bitmap != null) {
                     val currentTotalStr = inventorySession?.processFrame(bitmap) ?: "0m"
                     // Show live updating total
@@ -428,6 +462,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun releaseProjectionSurfaces() {
+        clearCachedFrame()
         acceptingFrames = false
         imageReader?.setOnImageAvailableListener(null, null)
         frameThread?.quitSafely()
@@ -442,9 +477,9 @@ class ScreenCaptureService : Service() {
         virtualDisplay = null
     }
 
-    private fun captureScreenWithRetry(): Bitmap? {
+    private fun captureScreenWithRetry(allowCachedFrame: Boolean = true): Bitmap? {
         repeat(FRAME_RETRY_ATTEMPTS) { attempt ->
-            captureScreen()?.let { bitmap ->
+            captureScreen(allowCachedFrame)?.let { bitmap ->
                 Log.d(
                     "DoomsdayCapture",
                     "captureScreenWithRetry succeeded on attempt " +
@@ -508,7 +543,7 @@ class ScreenCaptureService : Service() {
      * against the screen it has already left; the newest buffered frame is only a labelled
      * fallback.
      */
-    private fun captureScreen(): Bitmap? = synchronized(captureMutex) {
+    private fun captureScreen(allowCachedFrame: Boolean = true): Bitmap? = synchronized(captureMutex) {
         if (imageReader == null) return@synchronized null
         var fresh = true
         var image = awaitFrameNewerThan(freshFrameFloorNanos, FRESH_FRAME_WAIT_MS)
@@ -516,14 +551,54 @@ class ScreenCaptureService : Service() {
             fresh = false
             image = takePendingFrame()
         }
-        if (image == null) return@synchronized null
+        if (image == null) {
+            // A static screen (a hero Profile usually is static) produces no new frames. Without
+            // this fallback, every capture after the first one failed on that page and the
+            // floating button looked dead.
+            lastFrameAgeMs = -1L
+            lastFrameFresh = false
+            if (!allowCachedFrame) return@synchronized null
+            val cached = cachedFrame()
+            if (cached != null) {
+                Log.d("DoomsdayCapture", "No new frame arrived; reusing the last captured frame")
+            }
+            return@synchronized cached
+        }
         lastFrameAgeMs = frameAgeMs(image)
         lastFrameFresh = fresh
         try {
-            imageToBitmap(image)
+            val bitmap = imageToBitmap(image)
+            rememberFrame(bitmap)
+            bitmap
         } finally {
             image.close()
         }
+    }
+
+    /** Keeps one screen-sized copy so an unchanged page can still be analysed. */
+    private fun rememberFrame(bitmap: Bitmap) {
+        val copy = runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return
+        val previous = synchronized(frameCacheLock) {
+            val old = lastFrameBitmap
+            lastFrameBitmap = copy
+            old
+        }
+        if (previous !== copy) previous?.recycle()
+    }
+
+    private fun cachedFrame(): Bitmap? = synchronized(frameCacheLock) {
+        val cached = lastFrameBitmap ?: return@synchronized null
+        if (cached.isRecycled) return@synchronized null
+        runCatching { cached.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+    }
+
+    private fun clearCachedFrame() {
+        val old = synchronized(frameCacheLock) {
+            val current = lastFrameBitmap
+            lastFrameBitmap = null
+            current
+        }
+        old?.recycle()
     }
 
     /** Waits for a frame produced after [floorNanos]; the first frame wins immediately. */
@@ -610,7 +685,7 @@ class ScreenCaptureService : Service() {
 
         val names = listOf(pair.first.name, pair.second.name)
         status("Looking for ${names.joinToString(" and ")} on this screen…")
-        val tokens = ArenaScreenTextReader().read(bitmap)
+        val tokens = ArenaScreenTextReader().use { it.read(bitmap) }
         val targets = ArenaAutoSelectPlanner.findTargets(tokens, names)
         val missing = names.filter { name -> targets.none { it.heroName == name } }
         if (targets.isEmpty()) {
@@ -676,6 +751,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun stopMe() {
+        captureInProgress = false
         autoPlayRunning = false
         autoPlayActive = false
         collectRunning = false
@@ -693,6 +769,7 @@ class ScreenCaptureService : Service() {
             @Suppress("DEPRECATION")
             stopForeground(true)
         }
+        FloatingButtonService.notifyCaptureFinished()
         stopSelf()
     }
 
@@ -738,7 +815,8 @@ class ScreenCaptureService : Service() {
             stopAutoPlay("Auto-Play reached its time limit")
             return
         }
-        val bitmap = captureScreenWithRetry()
+        // Auto-Play must not act on a replayed frame; only a manual capture may reuse one.
+        val bitmap = captureScreenWithRetry(allowCachedFrame = false)
         if (bitmap == null) {
             Log.w("DoomsdayCapture", "Auto-Play step: capture returned null (miss ${autoPlayMisses + 1}/3)")
             AutomationDiagnostics.recordCaptureError("Auto-Play capture returned null")
@@ -752,7 +830,7 @@ class ScreenCaptureService : Service() {
             return
         }
         logBitmap(bitmap, "Auto-Play")
-        val tokens = ArenaScreenTextReader().read(bitmap)
+        val tokens = ArenaScreenTextReader().use { it.read(bitmap) }
         Log.d("DoomsdayCapture", "Auto-Play OCR tokens: ${tokens.size}")
         val width = bitmap.width
         val height = bitmap.height
@@ -874,7 +952,7 @@ class ScreenCaptureService : Service() {
             stopCollect("Collect finished — checked $COLLECT_MAX_PASSES screens ($collectTaps buttons)")
             return
         }
-        val bitmap = captureScreenWithRetry()
+        val bitmap = captureScreenWithRetry(allowCachedFrame = false)
         if (bitmap == null) {
             Log.w("DoomsdayCapture", "Collect step: capture returned null")
             AutomationDiagnostics.recordCaptureError("Collect capture returned null")
@@ -883,7 +961,7 @@ class ScreenCaptureService : Service() {
             return
         }
         logBitmap(bitmap, "Collect Everything")
-        val tokens = ArenaScreenTextReader().read(bitmap)
+        val tokens = ArenaScreenTextReader().use { it.read(bitmap) }
         Log.d("DoomsdayCapture", "Collect OCR tokens: ${tokens.size}")
         val width = bitmap.width
         val height = bitmap.height
@@ -998,7 +1076,7 @@ class ScreenCaptureService : Service() {
                     mainHandler.post { status("Test OCR failed — no frame captured") }
                 } else {
                     logBitmap(bitmap, "Test OCR")
-                    val result = ArenaScreenTextReader().readDetailed(bitmap, isTest = true)
+                    val result = ArenaScreenTextReader().use { it.readDetailed(bitmap, isTest = true) }
                     Log.d(
                         "DoomsdayCapture",
                         "Test OCR finished: tokens=${result.tokens.size}, " +
@@ -1089,7 +1167,7 @@ class ScreenCaptureService : Service() {
                 val touch = TapTestState.awaitTouch(900L)
                 Thread.sleep(250L)
 
-                val bitmap = captureScreen()
+                val bitmap = captureScreen(allowCachedFrame = false)
                 val captureWidth = bitmap?.width ?: 0
                 val captureHeight = bitmap?.height ?: 0
                 val ring = bitmap?.let { findRingCentre(it, targetX, targetY) }
@@ -1213,6 +1291,8 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        captureInProgress = false
+        FloatingButtonService.notifyCaptureFinished()
         autoPlayRunning = false
         autoPlayActive = false
         collectRunning = false

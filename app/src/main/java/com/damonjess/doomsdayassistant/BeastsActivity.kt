@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import kotlin.math.roundToInt
 
@@ -95,8 +96,15 @@ class BeastsActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#ff4444"))
             backgroundTintList = ColorStateList.valueOf(Color.parseColor("#333333"))
             setOnClickListener {
-                storage.removeBeast(beast.id)
-                refreshBeasts()
+                AlertDialog.Builder(this@BeastsActivity)
+                    .setTitle("Remove ${beast.name}?")
+                    .setMessage("This removes the saved beast from this phone.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Remove") { _, _ ->
+                        storage.removeBeast(beast.id)
+                        refreshBeasts()
+                    }
+                    .show()
             }
         }
         row.addView(info)

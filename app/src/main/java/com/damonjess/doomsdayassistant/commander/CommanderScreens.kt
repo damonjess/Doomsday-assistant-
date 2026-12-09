@@ -1255,9 +1255,10 @@ fun CommanderSettingsScreen(
     ) { uri ->
         if (uri != null) {
             val result = runCatching {
-                context.contentResolver.openOutputStream(uri)?.use {
-                    it.write(storage.exportJson(state).toByteArray())
-                }
+                // A null stream used to report "Backup exported" while nothing was written.
+                val output = context.contentResolver.openOutputStream(uri)
+                    ?: error("The backup file could not be opened")
+                output.use { it.write(storage.exportJson(state).toByteArray()) }
             }
             Toast.makeText(
                 context,

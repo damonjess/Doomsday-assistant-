@@ -73,7 +73,10 @@ object ProfileLayoutReader {
                 val candidateLines = lines.asSequence()
                     .filter { candidate ->
                         if (candidate == line) return@filter false
-                        val isToRight = candidate.bounds.left > line.bounds.left - 20 &&
+                        // The value must start at or after the label's right edge. The old test
+                        // (left > label.left - 20) was always true and could read the next
+                        // column's number as this label's value.
+                        val isToRight = candidate.bounds.left >= line.bounds.right - 12 &&
                             kotlin.math.abs(candidate.bounds.centerY() - line.bounds.centerY()) <= line.bounds.height()
                         val isBelow = candidate.bounds.top >= line.bounds.bottom - 10 &&
                             candidate.bounds.top <= line.bounds.bottom + line.bounds.height() * 3 &&

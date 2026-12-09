@@ -8,6 +8,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import kotlin.math.roundToInt
 
 class MarchOptimizerActivity : AppCompatActivity() {
 
@@ -18,6 +19,9 @@ class MarchOptimizerActivity : AppCompatActivity() {
     private lateinit var storage: HeroCaptureStorage
     
     private var currentMode = MarchType.OPEN_FIELD
+
+    /** Text sizes use sp, but padding and margins must be converted from dp. */
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,12 +87,12 @@ class MarchOptimizerActivity : AppCompatActivity() {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(Color.parseColor("#1a1a2e"))
-                setPadding(24, 24, 24, 24)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, 
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    setMargins(0, 16, 0, 16)
+                    setMargins(0, dp(8), 0, dp(8))
                 }
             }
             
@@ -98,7 +102,7 @@ class MarchOptimizerActivity : AppCompatActivity() {
                 textSize = 18f
                 setTextColor(Color.parseColor("#ffffff"))
                 setTypeface(null, Typeface.BOLD)
-                setPadding(0, 0, 0, 8)
+                setPadding(0, 0, 0, dp(4))
             }
             
             // Score
@@ -106,7 +110,7 @@ class MarchOptimizerActivity : AppCompatActivity() {
                 text = "Synergy Score: ${score.toInt()}/100"
                 textSize = 14f
                 setTextColor(Color.parseColor("#4CAF50"))
-                setPadding(0, 0, 0, 12)
+                setPadding(0, 0, 0, dp(6))
             }
 
             // Explanation
@@ -130,7 +134,7 @@ class MarchOptimizerActivity : AppCompatActivity() {
             this.textSize = size
             this.setTextColor(Color.parseColor(colorHex))
             if (isBold) setTypeface(null, Typeface.BOLD)
-            setPadding(0, 16, 0, 16)
+            setPadding(0, dp(8), 0, dp(8))
         }
         resultsContainer.addView(tv)
     }
